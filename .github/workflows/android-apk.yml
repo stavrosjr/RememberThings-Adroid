@@ -27,6 +27,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Node & Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-node-gradle-${{ hashFiles('package.json', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-node-gradle-
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
@@ -38,6 +49,14 @@ jobs:
 
       - name: Sync Capacitor Android
         run: npx cap sync android
+
+      - name: Generate Android Launcher Icons from pwa-512x512.png
+        run: |
+          if [ -f "public/pwa-512x512.png" ]; then
+            mkdir -p assets
+            cp public/pwa-512x512.png assets/icon.png
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#203151' --splashBackgroundColor '#203151'
+          fi
 
       - name: Decode google-services.json (if provided via secret)
         env:
