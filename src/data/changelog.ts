@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.22.0';
+export const APP_VERSION = '1.22.1';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.22.1',
+    changeType: 'patch',
+    date: '16 Dec 2026',
+    title: 'Fix Google Sign-In scopes, native Android login, and auth error details',
+    items: [
+      'Separated basic Google Sign-In scopes from Google Calendar scopes, bridged native Android Sign-In via Capacitor Social Login, added web popup-blocked redirect fallback, and surfaced real auth error codes/messages.',
+    ],
+  },
   {
     version: '1.22.0',
     changeType: 'minor',

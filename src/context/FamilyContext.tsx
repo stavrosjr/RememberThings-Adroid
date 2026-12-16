@@ -27,11 +27,13 @@ import {
   writeBatch,
   type QueryConstraint,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   clearGoogleAccessToken,
   db,
   getGoogleAccessToken,
+  googleCalendarProvider,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -1171,16 +1173,33 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const signInWithGoogle = useCallback(async () => {
     if (isNativePlatform()) {
       try {
-        const nativeRes = await signInWithNativeGoogle({ includeCalendarScopes: false });
-        if (!nativeRes.idToken) {
-          throw new Error('Google Sign-In did not return an identity token.');
+        const { SocialLogin } = await import('@capgo/capacitor-social-login');
+        const webClientId =
+          (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID as string | undefined)?.trim() ||
+          firebaseConfig.oAuthClientId;
+
+        await SocialLogin.initialize({
+          google: {
+            webClientId,
+            mode: 'online',
+          },
+        });
+
+        const response = await SocialLogin.login({
+          provider: 'google',
+          options: {
+            scopes: ['email', 'profile'],
+          },
+        });
+
+        const idToken =
+          response.result.responseType === 'online' ? response.result.idToken : undefined;
+        if (!idToken) {
+          throw new Error('Google Sign-In did not return an ID token.');
         }
-        const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+
+        const credential = GoogleAuthProvider.credential(idToken);
         await signInWithCredential(auth, credential);
-        if (nativeRes.accessToken) {
-          setGoogleAccessToken(nativeRes.accessToken);
-          setGoogleCalendarConnected(true);
-        }
         return;
       } catch (error) {
         const code =
@@ -1191,51 +1210,35 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         if (code === 'USER_CANCELLED' || msg.includes('cancel') || msg.includes('dismiss')) {
           return;
         }
-        showToast('Could not complete Google sign-in on this device. Please try again.', 'error');
         throw error;
       }
     }
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      if (cred?.accessToken) {
-        setGoogleAccessToken(cred.accessToken);
-        setGoogleCalendarConnected(true);
-      }
+      await signInWithPopup(auth, googleProvider);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       const code =
         typeof error === 'object' && error !== null && 'code' in error
           ? String((error as { code?: unknown }).code || '')
           : '';
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
         return;
       }
 
-      // Amazon Silk (Echo Show) and some locked-down tablet browsers block OAuth popups.
-      // Only fall back to full-page redirect when running as a top-level window (never inside iframes).
-      let isTopLevel = false;
-      try {
-        isTopLevel = window.self === window.top;
-      } catch {
-        isTopLevel = false;
-      }
-      if (
-        isTopLevel &&
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment' ||
-          msg.includes('popup-blocked') ||
-          msg.includes('operation-not-supported-in-this-environment'))
-      ) {
+      if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
         await signInWithRedirect(auth, googleProvider);
         return;
       }
 
-      showToast('Could not complete Google sign-in. Please allow popups and try again.', 'error');
       throw error;
     }
-  }, [showToast]);
+  }, []);
 
   const connectGoogleCalendar = useCallback(async (): Promise<string | null> => {
     if (isNativePlatform()) {
@@ -1265,7 +1268,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleCalendarProvider);
       const cred = GoogleAuthProvider.credentialFromResult(result);
       const token = cred?.accessToken || null;
       setGoogleAccessToken(token);

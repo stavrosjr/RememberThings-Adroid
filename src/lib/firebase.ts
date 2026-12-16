@@ -56,10 +56,13 @@ export const GOOGLE_CALENDAR_SCOPES = [
 ] as const;
 
 export const googleProvider = new GoogleAuthProvider();
-for (const scope of GOOGLE_CALENDAR_SCOPES) {
-  googleProvider.addScope(scope);
-}
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const googleCalendarProvider = new GoogleAuthProvider();
+for (const scope of GOOGLE_CALENDAR_SCOPES) {
+  googleCalendarProvider.addScope(scope);
+}
+googleCalendarProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Security: store OAuth access token in memory only (never localStorage/sessionStorage).
 let cachedGoogleAccessToken: string | null = null;

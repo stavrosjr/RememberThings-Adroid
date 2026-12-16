@@ -61,8 +61,24 @@ export function AuthGate() {
     setFormError('');
     try {
       await signInWithGoogle();
-    } catch {
-      setFormError('Sign-in was interrupted. Please try again.');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err && (err as { code?: unknown }).code
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err && (err as { message?: unknown }).message
+            ? String((err as { message?: unknown }).message)
+            : typeof err === 'string'
+              ? err
+              : '';
+      const detail =
+        code && msg && !msg.includes(code)
+          ? `${code}: ${msg}`
+          : msg || code || 'Sign-in failed. Please try again.';
+      setFormError(detail);
     } finally {
       setSigningIn(false);
     }
