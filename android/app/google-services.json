@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1027478711630",
+    "project_id": "unified-odyssey-9bpf3",
+    "storage_bucket": "unified-odyssey-9bpf3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1027478711630:android:3a1b60a540c9447b92421f",
+        "android_client_info": {
+          "package_name": "com.rememberthings.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1027478711630-53690ro8skujtjvnb6mcnsofbjdljtc7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDQTrT8BhRcT-cUVHNXk7OvZ4sDKPsC4zY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1027478711630-53690ro8skujtjvnb6mcnsofbjdljtc7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
