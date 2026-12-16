@@ -22,6 +22,8 @@ const WorkRotaImportModal = lazy(() => import('./components/WorkRotaImportModal'
 const WorkView = lazy(() => import('./components/WorkView').then(m => ({ default: m.WorkView })));
 import { useBackNavigation } from './hooks/useBackNavigation';
 import { FamilyProvider, useFamily, useToasts } from './context/FamilyContext';
+import { registerNativeBackButton } from './lib/nativePlatform';
+import { subscribeNotificationTap, type NotificationTapPayload } from './lib/notifications';
 import {
   AUTO_DISPLAY_STORAGE_KEY,
   type AppointmentLetter,
@@ -175,6 +177,11 @@ function WorkspaceShell() {
   // Work rota import modal state
   const [workRotaOpen, setWorkRotaOpen] = useState(false);
   const [workRotaProfileId, setWorkRotaProfileId] = useState<string | undefined>(undefined);
+  const [plannerFocusRequest, setPlannerFocusRequest] = useState<{
+    dateISO: string;
+    nonce: number;
+  } | null>(null);
+  const pendingNotificationTapRef = useRef<NotificationTapPayload | null>(null);
 
   // System back-button coordination via guarded browser history state
   const historyDepthRef = useRef(0);
@@ -182,6 +189,11 @@ function WorkspaceShell() {
   const activeViewRef = useRef<AppView>('planner');
   const viewingLetterIdRef = useRef<string | null>(null);
   const letterReturnViewRef = useRef<AppView>('hospital');
+  const kitchenDisplayOpenRef = useRef(kitchenDisplayOpen);
+
+  useEffect(() => {
+    kitchenDisplayOpenRef.current = kitchenDisplayOpen;
+  }, [kitchenDisplayOpen]);
 
   useEffect(() => {
     activeViewRef.current = activeView;
@@ -478,6 +490,79 @@ function WorkspaceShell() {
     });
   }, []);
 
+  const syncDisplayQueryParam = (open: boolean) => {
+    try {
+      const url = new URL(window.location.href);
+      if (open) {
+        url.searchParams.set('mode', 'display');
+      } else {
+        url.searchParams.delete('mode');
+      }
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // ignore URL update restrictions in embedded frames
+    }
+  };
+
+  const applyNotificationTap = useCallback(
+    (payload: NotificationTapPayload) => {
+      if (kitchenDisplayOpenRef.current) {
+        setKitchenDisplayOpen(false);
+      }
+      if (payload.view === 'letter' && payload.letterId) {
+        openLetterScreen(payload.letterId, null);
+        return;
+      }
+      const targetView = normaliseView(payload.view) || 'planner';
+      navigateToView(targetView === 'letter' ? 'hospital' : targetView);
+      if (payload.dateISO && (targetView === 'planner' || targetView === 'letter')) {
+        setPlannerFocusRequest({ dateISO: payload.dateISO, nonce: Date.now() });
+      }
+    },
+    [navigateToView, openLetterScreen]
+  );
+
+  useEffect(() => {
+    return subscribeNotificationTap((payload) => {
+      if (!authReady || !user || householdLoading || !household) {
+        pendingNotificationTapRef.current = payload;
+        return;
+      }
+      applyNotificationTap(payload);
+    });
+  }, [authReady, user, householdLoading, household, applyNotificationTap]);
+
+  useEffect(() => {
+    if (!authReady || !user || householdLoading || !household) return;
+    if (pendingNotificationTapRef.current) {
+      const pending = pendingNotificationTapRef.current;
+      pendingNotificationTapRef.current = null;
+      applyNotificationTap(pending);
+    }
+  }, [authReady, user, householdLoading, household, applyNotificationTap]);
+
+  useEffect(() => {
+    return registerNativeBackButton(() => {
+      if (kitchenDisplayOpenRef.current) {
+        setKitchenDisplayOpen(false);
+        return true;
+      }
+      if (activeModalRef.current !== 'none') {
+        closeAllModalsLocal();
+        return true;
+      }
+      if (activeViewRef.current === 'letter') {
+        exitLetterScreen();
+        return true;
+      }
+      if (activeViewRef.current !== 'planner') {
+        navigateToView('planner');
+        return true;
+      }
+      return false;
+    });
+  }, [closeAllModalsLocal, exitLetterScreen, navigateToView]);
+
   if (!authReady || !user || householdLoading || !household) {
     return <AuthGate />;
   }
@@ -553,20 +638,6 @@ function WorkspaceShell() {
     pushOrReplaceModal('reminder', hadModal);
   };
 
-  const syncDisplayQueryParam = (open: boolean) => {
-    try {
-      const url = new URL(window.location.href);
-      if (open) {
-        url.searchParams.set('mode', 'display');
-      } else {
-        url.searchParams.delete('mode');
-      }
-      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-    } catch {
-      // ignore URL update restrictions in embedded frames
-    }
-  };
-
   const openKitchenDisplay = () => {
     closeAllModalsLocal();
     setKitchenDisplayOpen(true);
@@ -637,6 +708,7 @@ function WorkspaceShell() {
                       onScanLetter={() => openScanner(null)}
                       onViewLetterId={(id) => openLetterScreen(id, null)}
                       onNavigate={navigateToView}
+                      focusRequest={plannerFocusRequest}
                     />
                   ) : activeView === 'calendar' ? (
                     <CalendarHomeView

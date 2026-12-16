@@ -3,6 +3,8 @@
  * and offline / timeout classification so async requests never hang indefinitely.
  */
 
+import { getCachedNativeNetworkConnected } from '../lib/nativePlatform';
+
 export class FetchTimeoutError extends Error {
   constructor(message = 'The request timed out. Please try again.') {
     super(message);
@@ -18,7 +20,10 @@ export class OfflineError extends Error {
 }
 
 export function isNavigatorOffline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false;
+  const nativeConnected = getCachedNativeNetworkConnected();
+  if (nativeConnected === false) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return false;
 }
 
 export async function fetchWithTimeout(

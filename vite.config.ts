@@ -6,13 +6,17 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isCapacitorBuild = process.env.CAPACITOR_BUILD === 'true';
+
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'favicon-32x32.png', 'apple-touch-icon.png'],
+      ...(!isCapacitorBuild
+        ? [
+            VitePWA({
+              registerType: 'autoUpdate',
+              includeAssets: ['favicon.ico', 'favicon-32x32.png', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
           name: 'RememberThings',
@@ -102,11 +106,13 @@ export default defineConfig(() => {
             },
           ],
         },
-        devOptions: {
-          enabled: true,
-          type: 'module',
-        },
-      }),
+              devOptions: {
+                enabled: true,
+                type: 'module',
+              },
+            }),
+          ]
+        : []),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

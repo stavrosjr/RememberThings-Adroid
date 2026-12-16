@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Outfit Variable", "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Outfit Variable", "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --color-linen: #FDFBF5;
   --color-oat: #F4EFE0;
   --color-umber: #0D1422;
@@ -72,6 +72,10 @@
 
 /* Safe area padding helpers for mobile/landscape notched displays */
 @layer utilities {
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }

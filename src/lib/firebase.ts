@@ -9,6 +9,11 @@ import {
   persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  getCachedNativeNetworkConnected,
+  isNativePlatform,
+  subscribeNativeNetwork,
+} from './nativePlatform';
 
 const app = initializeApp(firebaseConfig);
 
@@ -163,6 +168,15 @@ let offlineRetryRegistered = false;
 function scheduleOnlineConnectionCheck(): void {
   if (offlineRetryRegistered || typeof window === 'undefined') return;
   offlineRetryRegistered = true;
+  if (isNativePlatform()) {
+    const unsub = subscribeNativeNetwork((connected) => {
+      if (!connected) return;
+      offlineRetryRegistered = false;
+      unsub();
+      void testConnection();
+    });
+    return;
+  }
   window.addEventListener(
     'online',
     () => {
@@ -174,7 +188,8 @@ function scheduleOnlineConnectionCheck(): void {
 }
 
 export async function testConnection(): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  const nativeConn = getCachedNativeNetworkConnected();
+  if (nativeConn === false || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     scheduleOnlineConnectionCheck();
     return;
   }

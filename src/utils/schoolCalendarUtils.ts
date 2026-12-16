@@ -10,6 +10,7 @@ import {
   type TimetableLesson,
 } from '../types';
 import { getTodayISO } from './dateUtils';
+import { resolveApiUrl } from './apiClient';
 import { fetchWithTimeout } from './fetchUtils';
 import {
   coerceRecurrenceRule,
@@ -54,10 +55,66 @@ const DAY_OFF_CATEGORIES = new Set<string>(['bank_holiday', 'school_holiday', 'i
 const bankHolidayCache = new Map<BankHolidayRegion, PublicBankHoliday[]>();
 const bankHolidayInFlight = new Map<BankHolidayRegion, Promise<PublicBankHoliday[]>>();
 
+const BANK_HOLIDAY_CACHE_KEY_PREFIX = 'rememberthings_bank_holidays_v1_';
+const BANK_HOLIDAY_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+interface StoredBankHolidaysPayload {
+  savedAt: number;
+  events: PublicBankHoliday[];
+}
+
+function readStoredBankHolidays(
+  division: BankHolidayRegion,
+  allowStale: boolean
+): PublicBankHoliday[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${BANK_HOLIDAY_CACHE_KEY_PREFIX}${division}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredBankHolidaysPayload> | null;
+    if (!parsed || !Array.isArray(parsed.events) || parsed.events.length === 0) return null;
+    const valid = parsed.events.filter(
+      (item): item is PublicBankHoliday =>
+        Boolean(item) && typeof item.date === 'string' && PATTERNS.DATE.test(item.date)
+    );
+    if (valid.length === 0) return null;
+    const savedAt = typeof parsed.savedAt === 'number' ? parsed.savedAt : 0;
+    if (!allowStale && Date.now() - savedAt > BANK_HOLIDAY_CACHE_TTL_MS) {
+      return null;
+    }
+    return valid;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredBankHolidays(
+  division: BankHolidayRegion,
+  events: PublicBankHoliday[]
+): void {
+  if (typeof window === 'undefined' || events.length === 0) return;
+  try {
+    const payload: StoredBankHolidaysPayload = {
+      savedAt: Date.now(),
+      events,
+    };
+    window.localStorage.setItem(
+      `${BANK_HOLIDAY_CACHE_KEY_PREFIX}${division}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getCachedBankHolidaysCount(division: BankHolidayRegion): number {
+  return readStoredBankHolidays(division, true)?.length ?? 0;
+}
+
 /**
- * Fetches and session-caches official UK public holidays for the household's region
- * via the existing /api/bank-holidays proxy route (which already has a verified GOV.UK fallback).
- * Returns [] gracefully when offline so saving or ticking off reminders is never blocked.
+ * Fetches and caches official UK public holidays for the household's region
+ * via /api/bank-holidays (with localStorage persistence for offline use).
+ * Returns [] gracefully when offline with no cache so saving is never blocked.
  */
 export async function fetchRegionalBankHolidays(
   division: BankHolidayRegion
@@ -65,28 +122,41 @@ export async function fetchRegionalBankHolidays(
   const cached = bankHolidayCache.get(division);
   if (cached) return cached;
 
+  const freshStored = readStoredBankHolidays(division, false);
+  if (freshStored) {
+    bankHolidayCache.set(division, freshStored);
+    return freshStored;
+  }
+
   const existingPromise = bankHolidayInFlight.get(division);
   if (existingPromise) return existingPromise;
 
   const req = (async (): Promise<PublicBankHoliday[]> => {
     try {
       const resp = await fetchWithTimeout(
-        `/api/bank-holidays?division=${encodeURIComponent(division)}`,
+        resolveApiUrl(`/api/bank-holidays?division=${encodeURIComponent(division)}`),
         {},
         12_000
       );
-      if (!resp.ok) return [];
+      if (!resp.ok) {
+        const stale = readStoredBankHolidays(division, true);
+        return stale || [];
+      }
       const rawText = await resp.text();
-      if (!rawText.trim()) return [];
+      if (!rawText.trim()) {
+        return readStoredBankHolidays(division, true) || [];
+      }
       let data: { events?: Array<{ title?: unknown; date?: unknown }> } = {};
       try {
         data = JSON.parse(rawText) as {
           events?: Array<{ title?: unknown; date?: unknown }>;
         };
       } catch {
-        return [];
+        return readStoredBankHolidays(division, true) || [];
       }
-      if (!Array.isArray(data?.events)) return [];
+      if (!Array.isArray(data?.events)) {
+        return readStoredBankHolidays(division, true) || [];
+      }
       const list: PublicBankHoliday[] = [];
       for (const item of data.events) {
         if (typeof item?.date === 'string' && PATTERNS.DATE.test(item.date)) {
@@ -101,10 +171,11 @@ export async function fetchRegionalBankHolidays(
       }
       if (list.length > 0) {
         bankHolidayCache.set(division, list);
+        writeStoredBankHolidays(division, list);
       }
       return list;
     } catch {
-      return [];
+      return readStoredBankHolidays(division, true) || [];
     } finally {
       bankHolidayInFlight.delete(division);
     }

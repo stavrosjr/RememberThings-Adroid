@@ -81,6 +81,7 @@ interface DayPlannerViewProps {
   onScanLetter: () => void;
   onViewLetterId: (letterId: string) => void;
   onNavigate: (view: AppView) => void;
+  focusRequest?: { dateISO: string; nonce: number } | null;
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -144,6 +145,7 @@ export function DayPlannerView({
   onEditEvent,
   onViewLetterId,
   onNavigate,
+  focusRequest,
 }: DayPlannerViewProps) {
   const {
     events,
@@ -200,6 +202,14 @@ export function DayPlannerView({
       }
     }
   }, [todayISO, selectedDay]);
+
+  useEffect(() => {
+    if (!focusRequest?.dateISO) return;
+    setSelectedDay(focusRequest.dateISO);
+    const d = parseISODate(focusRequest.dateISO);
+    setMiniYear(d.getFullYear());
+    setMiniMonth(d.getMonth());
+  }, [focusRequest]);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
   const allChildIds = useMemo(

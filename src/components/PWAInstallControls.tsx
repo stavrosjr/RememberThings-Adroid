@@ -1,5 +1,36 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  CheckCircle2,
+  Download,
+  RefreshCw,
+  Share,
+  Smartphone,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useFamily } from '../context/FamilyContext';
+import { isNativePlatform } from '../lib/nativePlatform';
+import {
+  getNotificationPermissionStatus,
+  getNotificationPrefs,
+  getScheduledNotificationCount,
+  reconcileLocalNotifications,
+  requestNotificationPermission,
+  saveNotificationPrefs,
+  sendTestLocalNotification,
+  subscribeNotificationPrefs,
+  type NotificationLeadMinutes,
+  type NotificationPreferences,
+} from '../lib/notifications';
+import {
+  getLastSyncTimestamp,
+  getOfflineQueue,
+  reconcileOnReconnect,
+  subscribeOfflineQueue,
+} from '../lib/offlineSyncQueue';
+import { getCachedBankHolidaysCount } from '../utils/schoolCalendarUtils';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface IOSInstallGuideModalProps {
@@ -95,11 +126,19 @@ function IOSInstallGuideModal({ open, onClose }: IOSInstallGuideModalProps) {
 /**
  * Quiet, dismissible in-flow install prompt shown after a brief dwell once
  * the browser exposes an install prompt (or on iOS Safari). Automatically
- * hides when already installed or dismissed within the last 14 days.
+ * hides when inside the native Android app, already installed, or dismissed.
  */
 export function PWAInstallBanner() {
-  const { isInstallable, isInstalled, isIOS, isDismissed, installing, install, dismissPrompt } =
-    usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isNativeApp,
+    isIOS,
+    isDismissed,
+    installing,
+    install,
+    dismissPrompt,
+  } = usePWAInstall();
   const [dwellElapsed, setDwellElapsed] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -108,7 +147,7 @@ export function PWAInstallBanner() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  if (isInstalled || isDismissed || !dwellElapsed) return null;
+  if (isNativeApp || isInstalled || isDismissed || !dwellElapsed) return null;
   if (!isInstallable && !isIOS) return null;
 
   return (
@@ -172,7 +211,7 @@ export function PWAInstallBanner() {
 }
 
 /**
- * Permanent Settings section allowing users to install RememberThings at any time.
+ * Permanent Settings section allowing web users to install RememberThings at any time.
  */
 export function PWAInstallSettingsSection() {
   const { isInstallable, isInstalled, isIOS, isInIframe, installing, install } = usePWAInstall();
@@ -257,10 +296,248 @@ export function PWAInstallSettingsSection() {
 }
 
 /**
- * Quiet offline notice displayed only while the browser reports no network connection.
+ * Native Android settings card replacing the browser PWA installer card:
+ * manages local event/reminder notifications, lead times, quiet hours, and offline cache sync.
+ */
+export function DeviceNotificationsSection() {
+  const { household, events, reminders, letters, showToast } = useFamily();
+  const isOnline = useOnlineStatus();
+  const [prefs, setPrefs] = useState<NotificationPreferences>(() => getNotificationPrefs());
+  const [permission, setPermission] = useState<
+    'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unavailable'
+  >('prompt');
+  const [scheduledCount, setScheduledCount] = useState<number>(() =>
+    getScheduledNotificationCount()
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => getLastSyncTimestamp());
+  const [queuedItems, setQueuedItems] = useState(() => getOfflineQueue());
+
+  useEffect(() => {
+    void getNotificationPermissionStatus().then(setPermission);
+    const unsubPrefs = subscribeNotificationPrefs(setPrefs);
+    const unsubQueue = subscribeOfflineQueue(setQueuedItems);
+    return () => {
+      unsubPrefs();
+      unsubQueue();
+    };
+  }, []);
+
+  const applyPrefsUpdate = async (patch: Partial<NotificationPreferences>) => {
+    if (patch.enabled === true) {
+      const granted = await requestNotificationPermission();
+      const latestPerm = await getNotificationPermissionStatus();
+      setPermission(latestPerm);
+      if (!granted) {
+        showToast(
+          'Allow notification permission in Android Settings to receive event reminders.',
+          'error'
+        );
+        return;
+      }
+    }
+    const next = saveNotificationPrefs(patch);
+    setPrefs(next);
+    const count = await reconcileLocalNotifications({
+      events,
+      reminders,
+      letters,
+      prefs: next,
+    });
+    setScheduledCount(count);
+  };
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    try {
+      await reconcileOnReconnect();
+      const count = await reconcileLocalNotifications({
+        events,
+        reminders,
+        letters,
+        prefs,
+      });
+      setScheduledCount(count);
+      setLastSyncAt(getLastSyncTimestamp());
+      showToast('Device sync and reminder schedule updated.', 'success');
+    } catch {
+      showToast('Could not reach cloud sync right now — cached data stays ready.', 'default');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    setSendingTest(true);
+    try {
+      const sent = await sendTestLocalNotification();
+      const latestPerm = await getNotificationPermissionStatus();
+      setPermission(latestPerm);
+      if (sent) {
+        showToast('Test reminder scheduled for 3 seconds from now.', 'success');
+      } else {
+        showToast('Notification permission is required to send a test alert.', 'error');
+      }
+    } catch {
+      showToast('Could not schedule a test notification on this device.', 'error');
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
+  const region = household?.bankHolidayRegion || 'england-and-wales';
+  const cachedHolidaysCount = getCachedBankHolidaysCount(region);
+
+  return (
+    <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#F4EFE0] dark:bg-[#223250] flex items-center justify-center text-brand-800 dark:text-gold-400 shrink-0">
+            {prefs.enabled ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="font-display text-base font-bold text-stone-900 dark:text-stone-100">
+              Notifications &amp; device sync
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              On-device Android reminders work even when signal drops, plus local offline caching.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={prefs.enabled}
+          onClick={() => void applyPrefsUpdate({ enabled: !prefs.enabled })}
+          className={`inline-flex items-center justify-center px-4 py-2 min-h-[44px] text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+            prefs.enabled
+              ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+              : 'bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:text-brand-950 text-white'
+          }`}
+        >
+          {prefs.enabled ? 'Reminders active' : 'Enable reminders'}
+        </button>
+      </div>
+
+      {permission === 'denied' && isNativePlatform() && (
+        <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3.5 py-2.5">
+          Notification permission is currently blocked in Android Settings. Enable Notifications for
+          RememberThings in your phone settings, then tap &ldquo;Enable reminders&rdquo;.
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+        <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] cursor-pointer text-xs sm:text-sm text-stone-800 dark:text-stone-200">
+          <input
+            type="checkbox"
+            checked={prefs.eveningBeforeEnabled}
+            onChange={(e) => void applyPrefsUpdate({ eveningBeforeEnabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-brand-700"
+          />
+          <span>Evening before summary (19:00)</span>
+        </label>
+
+        <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] cursor-pointer text-xs sm:text-sm text-stone-800 dark:text-stone-200">
+          <input
+            type="checkbox"
+            checked={prefs.morningOfEnabled}
+            onChange={(e) => void applyPrefsUpdate({ morningOfEnabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-brand-700"
+          />
+          <span>Morning of day-long alerts (08:00)</span>
+        </label>
+
+        <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] text-xs sm:text-sm text-stone-800 dark:text-stone-200">
+          <span>Timed appointment lead</span>
+          <select
+            aria-label="Timed appointment lead time"
+            value={prefs.timedLeadMinutes}
+            onChange={(e) =>
+              void applyPrefsUpdate({
+                timedLeadMinutes: Number(e.target.value) as NotificationLeadMinutes,
+              })
+            }
+            className="px-2.5 py-1.5 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg text-xs font-medium tabular-nums"
+          >
+            <option value={30}>30 min</option>
+            <option value={60}>1 hour</option>
+            <option value={120}>2 hours</option>
+            <option value={180}>3 hours</option>
+          </select>
+        </label>
+
+        <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] cursor-pointer text-xs sm:text-sm text-stone-800 dark:text-stone-200">
+          <input
+            type="checkbox"
+            checked={prefs.quietHoursEnabled}
+            onChange={(e) => void applyPrefsUpdate({ quietHoursEnabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-brand-700"
+          />
+          <span>Quiet hours (22:00 – 07:00)</span>
+        </label>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE6D6] dark:border-[#223250]">
+        <div className="text-xs text-stone-500 dark:text-stone-400 space-y-0.5 tabular-nums">
+          <p>
+            {prefs.enabled
+              ? `${scheduledCount} reminder${scheduledCount === 1 ? '' : 's'} queued for the next 14 days`
+              : 'Device reminders paused'}
+            {' · '}
+            {isOnline ? 'Online' : 'Offline'}
+            {cachedHolidaysCount > 0 ? ` · ${cachedHolidaysCount} bank holidays cached` : ''}
+          </p>
+          {(queuedItems.length > 0 || lastSyncAt) && (
+            <p>
+              {queuedItems.length > 0
+                ? `${queuedItems.length} item${queuedItems.length === 1 ? '' : 's'} queued for reconnect`
+                : `Last synced ${new Date(lastSyncAt!).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={sendingTest}
+            onClick={() => void handleSendTest()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {sendingTest ? 'Scheduling…' : 'Send test notification'}
+          </button>
+
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={() => void handleSyncNow()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Syncing…' : 'Refresh sync'}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Quiet offline notice displayed only while the device reports no network connection.
  */
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const [pendingCount, setPendingCount] = useState(() => getOfflineQueue().length);
+
+  useEffect(() => {
+    return subscribeOfflineQueue((items) => setPendingCount(items.length));
+  }, []);
+
   if (isOnline) return null;
 
   return (
@@ -270,7 +547,12 @@ export function OfflineIndicator() {
       className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-4 sm:left-6 z-40 inline-flex items-center gap-2 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-950 px-3.5 py-2 text-xs font-medium shadow-lg no-print"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-400 dark:text-amber-700" aria-hidden="true" />
-      <span>Offline — showing cached view</span>
+      <span>
+        {pendingCount > 0
+          ? `Offline — cached view (${pendingCount} queued to sync)`
+          : 'Offline — showing cached view'}
+      </span>
     </div>
   );
 }
+

@@ -164,7 +164,7 @@ export function TopNav({
   return (
     <>
       {/* Desktop & Mobile Top Header (single row, compact 52px mobile height) */}
-      <header className="sticky top-0 z-30 bg-[#FDFBF5]/94 dark:bg-[#0D1422]/94 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] no-print">
+      <header className="sticky top-0 z-30 bg-[#FDFBF5]/94 dark:bg-[#0D1422]/94 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] pt-safe no-print">
         <div className="max-w-[1400px] mx-auto px-safe h-[52px] md:h-16 compact-landscape-header flex items-center justify-between gap-2 md:gap-3 lg:gap-6">
           {/* Brand wordmark */}
           <button

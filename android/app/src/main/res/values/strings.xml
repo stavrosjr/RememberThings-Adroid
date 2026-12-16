@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RememberThings</string>
+    <string name="title_activity_main">RememberThings</string>
+    <string name="package_name">com.rememberthings.app</string>
+    <string name="custom_url_scheme">com.rememberthings.app</string>
+</resources>

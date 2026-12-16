@@ -164,7 +164,7 @@ export function AuthGate() {
   // Signed-in user without a household yet -> Create or Join flow
   if (user) {
     return (
-      <div className="min-h-screen bg-[#FDFBF5] dark:bg-[#0D1422] border-t-[3px] border-t-[#FFCB15] flex flex-col">
+      <div className="min-h-screen bg-[#FDFBF5] dark:bg-[#0D1422] border-t-[3px] border-t-[#FFCB15] pt-safe pb-safe flex flex-col">
         <header className="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between gap-8">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <img
@@ -451,7 +451,7 @@ export function AuthGate() {
 
   // Signed-out landing / sign-in view — warm inviting editorial family wall calendar feel
   return (
-    <div className="min-h-screen bg-[#FDFBF5] dark:bg-[#0D1422] border-t-[3px] border-t-[#FFCB15] flex flex-col">
+    <div className="min-h-screen bg-[#FDFBF5] dark:bg-[#0D1422] border-t-[3px] border-t-[#FFCB15] pt-safe pb-safe flex flex-col">
       <header className="w-full max-w-6xl mx-auto px-6 py-5 flex items-center justify-between gap-8 border-b border-[#E6DFCC] dark:border-[#223250]">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img

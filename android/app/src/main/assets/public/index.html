@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#FFCB15" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0D1422" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Remember" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48 32x32 16x16" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <title>RememberThings — Shared Family Diary</title>
+    <meta name="description" content="Shared family diary for school dates and clubs, hospital appointments with letter scanning, sports, birthdays, local council term dates, inset days, UK bank holidays, and everyday reminders." />
+    <meta property="og:title" content="RememberThings — Shared Family Diary" />
+    <meta property="og:description" content="Shared family diary for school dates and clubs, hospital appointments with letter scanning, sports, birthdays, local council term dates, inset days, UK bank holidays, and everyday reminders." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('homeboard_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-8lg-VXWv.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-tdXcp2KF.css">
+  </head>
+  <body class="bg-[#FDFBF5] text-stone-900 dark:bg-[#0D1422] dark:text-stone-100 antialiased selection:bg-[#FFCB15]/40 selection:text-[#111B2E] dark:selection:bg-[#FFCB15]/30 dark:selection:text-amber-100">
+    <div id="root"></div>
+  </body>
+</html>

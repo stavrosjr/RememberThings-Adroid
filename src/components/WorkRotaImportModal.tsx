@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Briefcase,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -18,6 +19,7 @@ import {
 import { useFamily } from '../context/FamilyContext';
 import { isAdultWorkRole } from '../data/categories';
 import { formatFirestoreUserError } from '../lib/firebase';
+import { captureNativePhotoFile, isNativePlatform, triggerHaptic } from '../lib/nativePlatform';
 import { MemberAvatarSelector } from './MemberAvatar';
 import {
   LIMITS,
@@ -29,6 +31,7 @@ import {
   type WorkShiftDefaults,
 } from '../types';
 import { formatShortDate, getTodayISO, parseISODate } from '../utils/dateUtils';
+import { resolveApiUrl } from '../utils/apiClient';
 import {
   describeNetworkError,
   fetchWithTimeout,
@@ -384,7 +387,7 @@ export function WorkRotaImportModal({
           const controller = new AbortController();
           scanAbortRef.current = controller;
           const resp = await fetchWithTimeout(
-            '/api/scan-work-rota',
+            resolveApiUrl('/api/scan-work-rota'),
             {
               method: 'POST',
               headers: {
@@ -1270,6 +1273,28 @@ export function WorkRotaImportModal({
                 PNG, JPG, or WebP · Smart AI reader with automatic offline backup · Highlights ★ changes
               </span>
             </button>
+
+            {isNativePlatform() && pages.length < 5 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setError('');
+                  try {
+                    const file = await captureNativePhotoFile('work-rota');
+                    if (file) {
+                      void triggerHaptic('light');
+                      await handleFilesSelected([file]);
+                    }
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Could not capture rota photo.');
+                  }
+                }}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-500 text-white dark:text-brand-950 font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Camera className="w-4 h-4" />
+                Take photo of printed rota
+              </button>
+            )}
 
             {pages.length > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

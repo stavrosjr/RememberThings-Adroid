@@ -3,6 +3,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
@@ -36,6 +37,16 @@ import {
   OperationType,
   setGoogleAccessToken,
 } from '../lib/firebase';
+import {
+  hideNativeSplashScreen,
+  isNativePlatform,
+  signInWithNativeGoogle,
+  signOutNativeGoogle,
+  subscribeNativeNetwork,
+  syncNativeStatusBar,
+} from '../lib/nativePlatform';
+import { getNotificationPrefs, reconcileLocalNotifications } from '../lib/notifications';
+import { reconcileOnReconnect } from '../lib/offlineSyncQueue';
 import {
   LIMITS,
   PATTERNS,
@@ -473,20 +484,33 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  // Auth listener (+ capture token when returning from top-level redirect sign-in, e.g. Amazon Silk)
   useEffect(() => {
-    void getRedirectResult(auth)
-      .then((result) => {
-        if (!result) return;
-        const cred = GoogleAuthProvider.credentialFromResult(result);
-        if (cred?.accessToken) {
-          setGoogleAccessToken(cred.accessToken);
-          setGoogleCalendarConnected(true);
-        }
-      })
-      .catch(() => {
-        // Ignore silent redirect lookup errors in embedded frames or normal popup visits
-      });
+    void syncNativeStatusBar(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || !householdLoading) {
+      void hideNativeSplashScreen();
+    }
+  }, [authReady, user, householdLoading]);
+
+  // Auth listener (+ capture token when returning from top-level redirect sign-in on web)
+  useEffect(() => {
+    if (!isNativePlatform()) {
+      void getRedirectResult(auth)
+        .then((result) => {
+          if (!result) return;
+          const cred = GoogleAuthProvider.credentialFromResult(result);
+          if (cred?.accessToken) {
+            setGoogleAccessToken(cred.accessToken);
+            setGoogleCalendarConnected(true);
+          }
+        })
+        .catch(() => {
+          // Ignore silent redirect lookup errors in embedded frames or normal popup visits
+        });
+    }
 
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
@@ -529,6 +553,46 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [hasHousehold, bankHolidayRegion]);
+
+  // Schedule rolling 14-day local notifications on native Android whenever household data changes
+  useEffect(() => {
+    if (!isNativePlatform() || !hasHousehold || dataLoading) return;
+    const prefs = getNotificationPrefs();
+    if (!prefs.enabled) return;
+    const timerId = window.setTimeout(() => {
+      void reconcileLocalNotifications({
+        events,
+        reminders,
+        letters,
+        prefs,
+      });
+    }, 450);
+    return () => window.clearTimeout(timerId);
+  }, [hasHousehold, dataLoading, events, reminders, letters]);
+
+  // Reconcile Firestore connection, cached bank holidays, and local notifications when returning online
+  useEffect(() => {
+    if (!isNativePlatform()) return;
+    let wasOffline = false;
+    return subscribeNativeNetwork((connected) => {
+      if (!connected) {
+        wasOffline = true;
+        return;
+      }
+      if (!wasOffline) return;
+      wasOffline = false;
+      void reconcileOnReconnect();
+      if (hasHousehold) {
+        void fetchRegionalBankHolidays(bankHolidayRegion).then((list) => {
+          if (list.length > 0) setPublicBankHolidays(list);
+        });
+        const prefs = getNotificationPrefs();
+        if (prefs.enabled) {
+          void reconcileLocalNotifications({ events, reminders, letters, prefs });
+        }
+      }
+    });
+  }, [hasHousehold, bankHolidayRegion, events, reminders, letters]);
 
   // Watch private /users/{uid} pointer for active householdId, with automatic fallback querying of families collection by ownerUid, memberUids, ownerId, or members
   const userUid = user?.uid ?? '';
@@ -1105,6 +1169,33 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, userUid, householdId, showToast]);
 
   const signInWithGoogle = useCallback(async () => {
+    if (isNativePlatform()) {
+      try {
+        const nativeRes = await signInWithNativeGoogle({ includeCalendarScopes: false });
+        if (!nativeRes.idToken) {
+          throw new Error('Google Sign-In did not return an identity token.');
+        }
+        const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+        await signInWithCredential(auth, credential);
+        if (nativeRes.accessToken) {
+          setGoogleAccessToken(nativeRes.accessToken);
+          setGoogleCalendarConnected(true);
+        }
+        return;
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code || '')
+            : '';
+        const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+        if (code === 'USER_CANCELLED' || msg.includes('cancel') || msg.includes('dismiss')) {
+          return;
+        }
+        showToast('Could not complete Google sign-in on this device. Please try again.', 'error');
+        throw error;
+      }
+    }
+
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const cred = GoogleAuthProvider.credentialFromResult(result);
@@ -1147,6 +1238,32 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const connectGoogleCalendar = useCallback(async (): Promise<string | null> => {
+    if (isNativePlatform()) {
+      try {
+        const nativeRes = await signInWithNativeGoogle({ includeCalendarScopes: true });
+        const token = nativeRes.accessToken || null;
+        setGoogleAccessToken(token);
+        setGoogleCalendarConnected(token !== null);
+        if (!token) {
+          showToast('Google did not return a calendar access token. Please try again.', 'error');
+        } else {
+          showToast('Google Calendar connected for this session', 'success');
+        }
+        return token;
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code || '')
+            : '';
+        const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+        if (code === 'USER_CANCELLED' || msg.includes('cancel') || msg.includes('dismiss')) {
+          return null;
+        }
+        showToast('Could not connect Google Calendar on this device. Please try again.', 'error');
+        throw error;
+      }
+    }
+
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const cred = GoogleAuthProvider.credentialFromResult(result);
@@ -1178,6 +1295,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     try {
       clearGoogleAccessToken();
       setGoogleCalendarConnected(false);
+      await signOutNativeGoogle();
       await firebaseSignOut(auth);
       showToast('Signed out');
     } catch {

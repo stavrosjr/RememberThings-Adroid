@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  getNativeNetworkConnected,
+  isNativePlatform,
+  subscribeNativeNetwork,
+} from '../lib/nativePlatform';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -133,11 +138,14 @@ export function usePWAInstall() {
       }
     })();
 
+  const isNativeApp = isNativePlatform();
+
   return {
-    isInstallable: Boolean(deferredPrompt),
-    isInstalled,
+    isInstallable: !isNativeApp && Boolean(deferredPrompt),
+    isInstalled: isNativeApp || isInstalled,
+    isNativeApp,
     isIOS,
-    isDismissed,
+    isDismissed: isNativeApp || isDismissed,
     isInIframe,
     installing,
     install,
@@ -151,15 +159,18 @@ export function useOnlineStatus(): boolean {
   );
 
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    let active = true;
+    void getNativeNetworkConnected().then((connected) => {
+      if (active) setIsOnline(connected);
+    });
 
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    const unsubscribe = subscribeNativeNetwork((connected) => {
+      if (active) setIsOnline(connected);
+    });
 
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      active = false;
+      unsubscribe();
     };
   }, []);
 

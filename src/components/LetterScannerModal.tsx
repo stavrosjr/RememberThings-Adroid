@@ -24,6 +24,9 @@ import {
   type OCRScanResult,
 } from '../types';
 import { getTodayISO, makeSafeId } from '../utils/dateUtils';
+import { resolveApiUrl } from '../utils/apiClient';
+import { captureNativePhotoFile, isNativePlatform, triggerHaptic } from '../lib/nativePlatform';
+import { enqueueOfflineSyncItem, removeOfflineSyncItem } from '../lib/offlineSyncQueue';
 import {
   describeNetworkError,
   fetchWithTimeout,
@@ -487,7 +490,7 @@ export function LetterScannerModal({
               };
             }
             const resp = await fetchWithTimeout(
-              '/api/scan-letter',
+              resolveApiUrl('/api/scan-letter'),
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -564,6 +567,7 @@ export function LetterScannerModal({
           );
           return;
         }
+        removeOfflineSyncItem(`letter-ai-scan-${fileName || 'draft'}`);
         setOcrSucceeded(true);
         setScanMethodLabel('ai');
         applyExtractedResult(data.extracted);
@@ -574,6 +578,11 @@ export function LetterScannerModal({
         ) {
           return;
         }
+        enqueueOfflineSyncItem({
+          id: `letter-ai-scan-${fileName || 'draft'}`,
+          kind: 'letter_ai_scan',
+          label: fileName ? `Hospital letter AI scan (${fileName})` : 'Hospital letter AI scan',
+        });
         setOcrSucceeded(false);
         setOcrNotice(
           describeNetworkError(
@@ -591,7 +600,7 @@ export function LetterScannerModal({
         }
       }
     },
-    [applyExtractedResult, cancelPendingOcr, scanIntent]
+    [applyExtractedResult, cancelPendingOcr, fileName, scanIntent]
   );
 
   const runOfflineLetterOcr = useCallback(
@@ -802,6 +811,22 @@ export function LetterScannerModal({
 
   const handleOpenWebcam = async () => {
     setCaptureError('');
+    if (isNativePlatform()) {
+      try {
+        const file = await captureNativePhotoFile('hospital-letter');
+        if (file) {
+          void triggerHaptic('light');
+          await processSelectedFile(file);
+        }
+      } catch (err) {
+        setCaptureError(
+          err instanceof Error
+            ? err.message
+            : 'Could not open the device camera. Try "Choose photo or PDF" instead.'
+        );
+      }
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       mobileCameraInputRef.current?.click();
       return;
@@ -1321,19 +1346,23 @@ export function LetterScannerModal({
                         Choose photo or PDF
                       </button>
 
-                      {/* Native device camera app fallback on mobile */}
-                      <button
-                        type="button"
-                        onClick={() => mobileCameraInputRef.current?.click()}
-                        className="sm:hidden inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white underline underline-offset-2"
-                      >
-                        Or open device camera app
-                      </button>
+                      {/* Native device camera app fallback on mobile web */}
+                      {!isNativePlatform() && (
+                        <button
+                          type="button"
+                          onClick={() => mobileCameraInputRef.current?.click()}
+                          className="sm:hidden inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white underline underline-offset-2"
+                        >
+                          Or open device camera app
+                        </button>
+                      )}
                     </div>
 
-                    <p className="sm:hidden text-[11px] text-stone-500 dark:text-stone-400">
-                      Tip: “Use camera” stays inside the app and uses much less memory on phones.
-                    </p>
+                    {!isNativePlatform() && (
+                      <p className="sm:hidden text-[11px] text-stone-500 dark:text-stone-400">
+                        Tip: “Use camera” stays inside the app and uses much less memory on phones.
+                      </p>
+                    )}
 
                     <label className="inline-flex items-center justify-center gap-2 text-xs text-stone-600 dark:text-stone-400 cursor-pointer pt-1">
                       <input

@@ -61,6 +61,7 @@ import {
   parseSchoolList,
   type TermBlockInput,
 } from '../utils/dateUtils';
+import { resolveApiUrl } from '../utils/apiClient';
 import { describeNetworkError, fetchWithTimeout } from '../utils/fetchUtils';
 import { formatRecurrenceSummary } from '../utils/recurrenceUtils';
 import {
@@ -778,34 +779,79 @@ export function SchoolView({
     setErrorSources([]);
     setManualAssist(null);
     setLookingUpCouncil(true);
-    try {
-      const resp = await fetchWithTimeout(
-        '/api/council-holidays',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: trimmed, academicYear }),
-        },
-        25_000
-      );
-      const rawText = await resp.text();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let data: Record<string, any> = {};
-      if (rawText.trim()) {
-        try {
-          data = JSON.parse(rawText) as Record<string, unknown>;
-        } catch {
-          data = {};
-        }
+    const cacheKey = `${academicYear}:${trimmed.toLowerCase()}`;
+    const COUNCIL_CACHE_STORAGE_KEY = 'rememberthings_council_cache_v1';
+    const readCouncilCache = (): Record<string, unknown> | null => {
+      try {
+        const raw = window.localStorage.getItem(COUNCIL_CACHE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Record<string, { savedAt?: number; payload?: Record<string, unknown> }>;
+        const entry = parsed?.[cacheKey];
+        if (!entry?.payload) return null;
+        return entry.payload;
+      } catch {
+        return null;
       }
-      if (!resp.ok) {
-        setLookupError(
-          typeof data.error === 'string' && data.error
-            ? data.error
-            : 'Could not retrieve school holiday dates for that council.'
+    };
+    const writeCouncilCache = (payload: Record<string, unknown>) => {
+      try {
+        const raw = window.localStorage.getItem(COUNCIL_CACHE_STORAGE_KEY);
+        const parsed = raw
+          ? (JSON.parse(raw) as Record<string, { savedAt: number; payload: Record<string, unknown> }>)
+          : {};
+        const nextEntries = Object.entries(parsed)
+          .filter(([k]) => k !== cacheKey)
+          .slice(-14);
+        nextEntries.push([cacheKey, { savedAt: Date.now(), payload }]);
+        window.localStorage.setItem(
+          COUNCIL_CACHE_STORAGE_KEY,
+          JSON.stringify(Object.fromEntries(nextEntries))
         );
-        if (Array.isArray(data.sources)) setErrorSources(data.sources);
-        return;
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    try {
+      let data: Record<string, any> = {};
+      let usedOfflineCache = false;
+      try {
+        const resp = await fetchWithTimeout(
+          resolveApiUrl('/api/council-holidays'),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: trimmed, academicYear }),
+          },
+          25_000
+        );
+        const rawText = await resp.text();
+        if (rawText.trim()) {
+          try {
+            data = JSON.parse(rawText) as Record<string, unknown>;
+          } catch {
+            data = {};
+          }
+        }
+        if (!resp.ok) {
+          setLookupError(
+            typeof data.error === 'string' && data.error
+              ? data.error
+              : 'Could not retrieve school holiday dates for that council.'
+          );
+          if (Array.isArray(data.sources)) setErrorSources(data.sources);
+          return;
+        }
+        if (Array.isArray(data.holidays) && data.holidays.length > 0) {
+          writeCouncilCache(data);
+        }
+      } catch (networkErr) {
+        const cachedPayload = readCouncilCache();
+        if (!cachedPayload) {
+          throw networkErr;
+        }
+        data = cachedPayload;
+        usedOfflineCache = true;
       }
 
       if (data.status === 'manual_assist' || !Array.isArray(data.holidays) || data.holidays.length === 0) {
@@ -854,7 +900,11 @@ export function SchoolView({
       if (data.resolvedViaPostcode && data.postcode) {
         subtitleParts.unshift(`Matched from ${data.postcode}`);
       }
-      if (data.cached) subtitleParts.push('Cached');
+      if (usedOfflineCache) {
+        subtitleParts.push('Offline saved copy');
+      } else if (data.cached) {
+        subtitleParts.push('Cached');
+      }
 
       setBulkSchool('');
       setBulkMemberIds([]);
@@ -907,7 +957,7 @@ export function SchoolView({
         'School term dates';
 
       const resp = await fetchWithTimeout(
-        '/api/parse-holiday-text',
+        resolveApiUrl('/api/parse-holiday-text'),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

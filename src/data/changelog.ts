@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.21.3';
+export const APP_VERSION = '1.22.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.22.0',
+    changeType: 'minor',
+    date: '16 Dec 2026',
+    title: 'Native Android app container, local reminders, and offline caching',
+    items: [
+      'Wrapped RememberThings in a Capacitor native Android container with native Google Sign-In, native camera capture, on-device reminder notifications, offline bank-holiday/council caching, and edge-to-edge safe-area support.',
+    ],
+  },
   {
     version: '1.21.3',
     changeType: 'patch',

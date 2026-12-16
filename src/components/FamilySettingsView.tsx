@@ -48,7 +48,8 @@ import { BankHolidaysSection } from './BankHolidaysSection';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MemberAvatar } from './MemberAvatar';
 import { PageHeader } from './PageHeader';
-import { PWAInstallSettingsSection } from './PWAInstallControls';
+import { isNativePlatform } from '../lib/nativePlatform';
+import { DeviceNotificationsSection, PWAInstallSettingsSection } from './PWAInstallControls';
 
 const COLOR_KEYS = PRESET_COLOR_KEYS;
 
@@ -1363,8 +1364,8 @@ export function FamilySettingsView({
         )}
       </section>
 
-      {/* Install app (PWA) */}
-      <PWAInstallSettingsSection />
+      {/* Native notifications & device sync on Android, or Install app (PWA) on web */}
+      {isNativePlatform() ? <DeviceNotificationsSection /> : <PWAInstallSettingsSection />}
       </div>
 
       <div className="space-y-3">

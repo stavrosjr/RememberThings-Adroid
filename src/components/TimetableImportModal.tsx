@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   Check,
   ImagePlus,
   Loader2,
@@ -13,6 +14,7 @@ import {
 import { useFamily } from '../context/FamilyContext';
 import { MEMBER_COLORS } from '../data/categories';
 import { formatFirestoreUserError } from '../lib/firebase';
+import { captureNativePhotoFile, isNativePlatform, triggerHaptic } from '../lib/nativePlatform';
 import { MemberAvatar, formatShortMemberName } from './MemberAvatar';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import {
@@ -30,6 +32,7 @@ import {
   type TimetableWeekStyle,
 } from '../types';
 import { formatShortDate, getTodayISO, makeSafeId } from '../utils/dateUtils';
+import { resolveApiUrl } from '../utils/apiClient';
 import {
   describeNetworkError,
   fetchWithTimeout,
@@ -342,7 +345,7 @@ export function TimetableImportModal({
     }
   };
 
-  const handleFilesSelected = async (files: FileList | null) => {
+  const handleFilesSelected = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
     setScanError('');
     const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -537,7 +540,7 @@ export function TimetableImportModal({
                 payload = {};
                 try {
                   res = await fetchWithTimeout(
-                    '/api/scan-timetable',
+                    resolveApiUrl('/api/scan-timetable'),
                     {
                       method: 'POST',
                       headers: {
@@ -1304,22 +1307,49 @@ export function TimetableImportModal({
                 />
 
                 {screenshots.length < MAX_SCREENSHOTS && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={scanning}
-                    className="w-full py-5 px-4 border-2 border-dashed border-[#DAD1BA] dark:border-[#33486E] hover:border-brand-500 dark:hover:border-gold-400 rounded-2xl bg-[#FDFBF5] dark:bg-[#111A2B] flex flex-col items-center justify-center gap-1.5 text-center transition-colors disabled:opacity-50"
-                  >
-                    <ImagePlus className="w-6 h-6 text-brand-700 dark:text-gold-400" />
-                    <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-                      {screenshots.length === 0
-                        ? 'Choose SIMS ID screenshot(s)'
-                        : 'Add another screenshot'}
-                    </span>
-                    <span className="text-[11px] text-stone-500 dark:text-stone-400">
-                      PNG, JPG, or WebP · Smart AI reader with automatic offline backup
-                    </span>
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={scanning}
+                      className="w-full py-5 px-4 border-2 border-dashed border-[#DAD1BA] dark:border-[#33486E] hover:border-brand-500 dark:hover:border-gold-400 rounded-2xl bg-[#FDFBF5] dark:bg-[#111A2B] flex flex-col items-center justify-center gap-1.5 text-center transition-colors disabled:opacity-50"
+                    >
+                      <ImagePlus className="w-6 h-6 text-brand-700 dark:text-gold-400" />
+                      <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                        {screenshots.length === 0
+                          ? 'Choose SIMS ID screenshot(s)'
+                          : 'Add another screenshot'}
+                      </span>
+                      <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                        PNG, JPG, or WebP · Smart AI reader with automatic offline backup
+                      </span>
+                    </button>
+
+                    {isNativePlatform() && (
+                      <button
+                        type="button"
+                        disabled={scanning}
+                        onClick={async () => {
+                          setScanError('');
+                          try {
+                            const file = await captureNativePhotoFile('timetable');
+                            if (file) {
+                              void triggerHaptic('light');
+                              await handleFilesSelected([file]);
+                            }
+                          } catch (err) {
+                            setScanError(
+                              err instanceof Error ? err.message : 'Could not capture timetable photo.'
+                            );
+                          }
+                        }}
+                        className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-500 text-white dark:text-brand-950 font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        <Camera className="w-4 h-4" />
+                        Take photo of printed timetable
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {screenshots.length > 0 && (

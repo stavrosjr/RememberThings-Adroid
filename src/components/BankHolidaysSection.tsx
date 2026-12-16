@@ -20,6 +20,8 @@ import {
   makeSafeId,
 } from '../utils/dateUtils';
 import { describeNetworkError, fetchWithTimeout } from '../utils/fetchUtils';
+import { resolveApiUrl } from '../utils/apiClient';
+import { writeStoredBankHolidays } from '../utils/schoolCalendarUtils';
 
 interface BankHolidaysSectionProps {
   onEditEvent?: (event: FamilyEvent) => void;
@@ -69,7 +71,7 @@ export function BankHolidaysSection({ onEditEvent }: BankHolidaysSectionProps) {
     setLoading(true);
     try {
       const resp = await fetchWithTimeout(
-        `/api/bank-holidays?division=${encodeURIComponent(bankRegion)}`,
+        resolveApiUrl(`/api/bank-holidays?division=${encodeURIComponent(bankRegion)}`),
         {},
         15_000
       );
@@ -92,6 +94,12 @@ export function BankHolidaysSection({ onEditEvent }: BankHolidaysSectionProps) {
         date: string;
         notes?: string;
       }>;
+      writeStoredBankHolidays(
+        bankRegion,
+        rawEvents
+          .filter((ev) => typeof ev?.date === 'string' && ev.date.length === 10)
+          .map((ev) => ({ date: ev.date, title: ev.title || 'Bank holiday' }))
+      );
       const upcoming = rawEvents.filter((ev) => ev.date >= todayISO);
       const list = upcoming.length > 0 ? upcoming : rawEvents;
 
