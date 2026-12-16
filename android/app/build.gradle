@@ -3,6 +3,14 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.rememberthings.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    signingConfigs {
+        debug {
+            storeFile file("${System.properties['user.home']}/.android/debug.keystore")
+            storePassword 'rememberthings123'
+            keyAlias 'rememberthings'
+            keyPassword 'rememberthings123'
+        }
+    }
     defaultConfig {
         applicationId "com.rememberthings.app"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -17,6 +25,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
