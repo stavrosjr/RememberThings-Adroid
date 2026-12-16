@@ -128,6 +128,7 @@ export function FamilySettingsView({
   );
   const [memberBirthYear, setMemberBirthYear] = useState('');
   const [memberBirthDate, setMemberBirthDate] = useState('');
+  const [memberEmail, setMemberEmail] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [confirmDeleteProfileId, setConfirmDeleteProfileId] = useState<string | null>(null);
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
@@ -254,6 +255,7 @@ export function FamilySettingsView({
     selectMemberColor(fallbackColor);
     setMemberBirthYear('');
     setMemberBirthDate('');
+    setMemberEmail('');
     setMemberFormOpen(false);
   };
 
@@ -264,6 +266,7 @@ export function FamilySettingsView({
     selectMemberColor(p.color);
     setMemberBirthYear(p.birthYear ? String(p.birthYear) : '');
     setMemberBirthDate(p.birthDate || '');
+    setMemberEmail(p.email || '');
     setConfirmDeleteProfileId(null);
     setMemberFormOpen(true);
   };
@@ -291,6 +294,7 @@ export function FamilySettingsView({
           parsedYear && parsedYear >= LIMITS.BIRTH_YEAR_MIN && parsedYear <= LIMITS.BIRTH_YEAR_MAX
             ? parsedYear
             : null,
+        email: memberEmail.trim().toLowerCase(),
       };
       if (editingProfileId) {
         await updateProfile(editingProfileId, payload);
@@ -438,6 +442,12 @@ export function FamilySettingsView({
                             </span>
                           </>
                         )}
+                        {p.email && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{p.email}</span>
+                          </>
+                        )}
                       </p>
                     </div>
                   </button>
@@ -474,13 +484,13 @@ export function FamilySettingsView({
               value={memberName}
               onChange={(e) => setMemberName(e.target.value)}
               placeholder="Name (e.g. Maya, Gran, Barnaby)"
-              className="sm:col-span-4 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
+              className="sm:col-span-3 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
             />
             <select
               aria-label="Member role"
               value={memberRole}
               onChange={(e) => setMemberRole(e.target.value as MemberRole)}
-              className="sm:col-span-4 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
+              className="sm:col-span-3 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
             >
               {MEMBER_ROLES.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -488,7 +498,7 @@ export function FamilySettingsView({
                 </option>
               ))}
             </select>
-            <div className="sm:col-span-4 relative">
+            <div className="sm:col-span-3 relative">
               <input
                 type="date"
                 value={memberBirthDate}
@@ -503,9 +513,18 @@ export function FamilySettingsView({
                 className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
               />
             </div>
+            <input
+              type="email"
+              maxLength={LIMITS.PROFILE_EMAIL_MAX}
+              value={memberEmail}
+              onChange={(e) => setMemberEmail(e.target.value)}
+              aria-label="Sign-in email optional"
+              placeholder="Sign-in email (optional)"
+              className="sm:col-span-3 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
+            />
           </div>
           <p className="text-[11px] text-stone-500 dark:text-stone-400">
-            Adding a birthday automatically creates and keeps a yearly birthday event on your calendar and Birthdays page.
+            Adding a birthday auto-adds a yearly event. Adding a sign-in email lets that person join this household automatically on sign-in.
           </p>
 
           {(() => {

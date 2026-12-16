@@ -141,6 +141,14 @@ service cloud.firestore {
           request.resource.data.ownerId == resource.data.ownerId);
     }
 
+    function isValidOptionalMemberEmails(data) {
+      return !('memberEmails' in data) || (
+        data.memberEmails is list &&
+        data.memberEmails.size() <= 30 &&
+        (data.memberEmails.size() == 0 || data.memberEmails[0] is string)
+      );
+    }
+
     function isAddingSelfToFamilyMemberUids() {
       return ownerUidUnchanged() &&
         ownerIdUnchanged() &&
@@ -272,8 +280,8 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /families/{familyId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(familyId) && isOwnerInFamilyData(request.resource.data);
-      allow update: if isSignedIn() && isValidId(familyId) && (
+      allow create: if isSignedIn() && isValidId(familyId) && isOwnerInFamilyData(request.resource.data) && isValidOptionalMemberEmails(request.resource.data);
+      allow update: if isSignedIn() && isValidId(familyId) && isValidOptionalMemberEmails(request.resource.data) && (
         (
           (isMemberInFamilyData(resource.data) || exists(/databases/$(database)/documents/families/$(familyId)/access/$(request.auth.uid))) &&
           ownerUidUnchanged() &&

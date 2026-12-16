@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.22.1';
+export const APP_VERSION = '1.22.2';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.22.2',
+    changeType: 'patch',
+    date: '16 Dec 2026',
+    title: 'Auto-match existing family households by UID or member email on sign-in',
+    items: [
+      'Added optional sign-in email on family profiles, maintained lowercased memberEmails on households, and automatically matched and linked users by UID or email on login.',
+    ],
+  },
   {
     version: '1.22.1',
     changeType: 'patch',

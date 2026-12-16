@@ -114,6 +114,10 @@
           "maxLength": 12,
           "description": "Optional saved UK postcode used for council school holiday lookup."
         },
+        "memberEmails": {
+          "type": "array",
+          "description": "Lowercased member emails used to auto-match authenticated family users on sign-in."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -212,6 +216,12 @@
           "maxLength": 10,
           "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
           "description": "Optional full birthday date (YYYY-MM-DD) used to auto-sync yearly birthday events."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Optional lowercased sign-in email for automatic household matching."
         },
         "createdBy": {
           "type": "string",

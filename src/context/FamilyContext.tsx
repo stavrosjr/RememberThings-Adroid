@@ -177,6 +177,7 @@ export interface ProfileDraftInput {
   initials?: string;
   birthYear: number | null;
   birthDate?: string; // YYYY-MM-DD or ''
+  email?: string;
 }
 
 export interface ReminderDraftInput {
@@ -743,6 +744,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
         if (cancelled) return;
 
+        // If no UID match was found and we have an email, query memberEmails directly
+        if (!matchedDoc && userEmail) {
+          matchedDoc = await queryFirstFamily([where('memberEmails', 'array-contains', userEmail)]);
+        }
+
+        if (cancelled) return;
+
         // Fallback scan for legacy/object-based members (e.g. matching UID or email in members[])
         if (!matchedDoc) {
           try {
@@ -954,6 +962,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             birthDate:
               typeof data.birthDate === 'string' && PATTERNS.DATE.test(data.birthDate)
                 ? data.birthDate
+                : '',
+            email:
+              typeof data.email === 'string'
+                ? data.email.trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX)
                 : '',
             createdBy: String(data.createdBy || ''),
           };
@@ -1320,12 +1332,14 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const userRef = doc(db, 'users', user.uid);
       const existingUserSnap = await getDoc(userRef);
 
+      const normalizedUserEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
       const batch = writeBatch(db);
       batch.set(doc(db, 'families', newHouseholdId), {
         name: cleanName,
         ownerId: user.uid,
         ownerUid: user.uid,
         memberUids: [user.uid],
+        memberEmails: normalizedUserEmail ? [normalizedUserEmail] : [],
         inviteCode,
         bankHolidayRegion,
         councilName: councilName.trim().slice(0, LIMITS.COUNCIL_NAME_MAX),
@@ -1456,11 +1470,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         getDoc(accessRef).catch(() => null),
       ]);
 
+      const normalizedJoinEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
       const batch = writeBatch(db);
-      batch.update(familyRef, {
+      const familyJoinPatch: Record<string, unknown> = {
         memberUids: arrayUnion(user.uid),
         updatedAt: now,
-      });
+      };
+      if (normalizedJoinEmail) {
+        familyJoinPatch.memberEmails = arrayUnion(normalizedJoinEmail);
+      }
+      batch.update(familyRef, familyJoinPatch);
 
       if (!existingAccessSnap || !existingAccessSnap.exists()) {
         batch.set(accessRef, {
@@ -1663,6 +1682,42 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [household, showToast]
   );
 
+  const computeUpdatedMemberEmails = useCallback(
+    async (
+      fid: string,
+      nextProfilesList: Array<{ email?: string }>,
+      removedEmail?: string
+    ): Promise<string[]> => {
+      const emailSet = new Set<string>();
+      for (const p of nextProfilesList) {
+        const clean = (p.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
+        if (clean) emailSet.add(clean);
+      }
+      const currentUserEmail = (user?.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
+      if (currentUserEmail) emailSet.add(currentUserEmail);
+
+      try {
+        const famSnap = await getDoc(doc(db, 'families', fid));
+        const rawEmails = famSnap.data()?.memberEmails;
+        if (Array.isArray(rawEmails)) {
+          const cleanRemoved = (removedEmail || '').trim().toLowerCase();
+          for (const entry of rawEmails) {
+            if (typeof entry !== 'string') continue;
+            const clean = entry.trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
+            if (!clean) continue;
+            if (cleanRemoved && clean === cleanRemoved) continue;
+            emailSet.add(clean);
+          }
+        }
+      } catch {
+        // Fall back cleanly to profile + current user emails when offline
+      }
+
+      return Array.from(emailSet).slice(0, 30);
+    },
+    [user?.email]
+  );
+
   const addProfile = useCallback(
     async (input: ProfileDraftInput): Promise<string | undefined> => {
       if (!user || !household) return undefined;
@@ -1677,7 +1732,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const birthYear = birthDate
         ? sanitizeBirthYear(Number.parseInt(birthDate.slice(0, 4), 10))
         : sanitizeBirthYear(input.birthYear);
+      const email = (input.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
       const now = serverTimestamp();
+      const nextMemberEmails = await computeUpdatedMemberEmails(
+        household.id,
+        [...profiles, { email }]
+      );
       const batch = writeBatch(db);
       batch.set(doc(db, path), {
         householdId: household.id,
@@ -1687,8 +1747,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         color: sanitizeMemberColor(input.color, 'blue'),
         birthYear,
         birthDate,
+        email,
         createdBy: user.uid,
         createdAt: now,
+        updatedAt: now,
+      });
+      batch.update(doc(db, 'families', household.id), {
+        memberEmails: nextMemberEmails,
         updatedAt: now,
       });
       if (birthDate) {
@@ -1731,7 +1796,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         return undefined;
       }
     },
-    [user, household, showToast]
+    [user, household, profiles, computeUpdatedMemberEmails, showToast]
   );
 
   const updateProfile = useCallback(
@@ -1747,11 +1812,19 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const birthYear = birthDate
         ? sanitizeBirthYear(Number.parseInt(birthDate.slice(0, 4), 10))
         : sanitizeBirthYear(input.birthYear);
+      const email = (input.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
+      const previousProfile = profiles.find((p) => p.id === profileId);
+      const removedEmail =
+        previousProfile?.email && previousProfile.email !== email ? previousProfile.email : undefined;
+      const nextProfilesList = profiles.map((p) => (p.id === profileId ? { ...p, email } : p));
       const now = serverTimestamp();
       const bdayId = linkedBirthdayEventId(profileId);
       const bdayRef = doc(db, `families/${household.id}/events/${bdayId}`);
       try {
-        const existingBday = await getDoc(bdayRef);
+        const [existingBday, nextMemberEmails] = await Promise.all([
+          getDoc(bdayRef),
+          computeUpdatedMemberEmails(household.id, nextProfilesList, removedEmail),
+        ]);
         const batch = writeBatch(db);
         batch.update(doc(db, path), {
           name: cleanName,
@@ -1760,6 +1833,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           color: sanitizeMemberColor(input.color, 'blue'),
           birthYear,
           birthDate,
+          email,
+          updatedAt: now,
+        });
+        batch.update(doc(db, 'families', household.id), {
+          memberEmails: nextMemberEmails,
           updatedAt: now,
         });
         if (birthDate) {
@@ -1815,7 +1893,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [user, household, showToast]
+    [user, household, profiles, computeUpdatedMemberEmails, showToast]
   );
 
   const deleteProfile = useCallback(
@@ -1823,10 +1901,19 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!user || !household) return;
       const path = `families/${household.id}/profiles/${profileId}`;
       const bdayRef = doc(db, `families/${household.id}/events/${linkedBirthdayEventId(profileId)}`);
+      const targetProfile = profiles.find((p) => p.id === profileId);
+      const nextProfilesList = profiles.filter((p) => p.id !== profileId);
       try {
-        const existingBday = await getDoc(bdayRef);
+        const [existingBday, nextMemberEmails] = await Promise.all([
+          getDoc(bdayRef),
+          computeUpdatedMemberEmails(household.id, nextProfilesList, targetProfile?.email),
+        ]);
         const batch = writeBatch(db);
         batch.delete(doc(db, path));
+        batch.update(doc(db, 'families', household.id), {
+          memberEmails: nextMemberEmails,
+          updatedAt: serverTimestamp(),
+        });
         if (existingBday.exists()) {
           batch.delete(bdayRef);
         }
@@ -1844,7 +1931,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, household, accessMembers, showToast]
+    [user, household, profiles, accessMembers, computeUpdatedMemberEmails, showToast]
   );
 
   const addEvent = useCallback(

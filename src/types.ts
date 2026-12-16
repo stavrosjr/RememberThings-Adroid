@@ -88,6 +88,7 @@ export interface FamilyProfile {
   color: MemberColor;
   birthYear: number | null;
   birthDate: string; // YYYY-MM-DD or ''
+  email?: string;
   createdBy: string;
 }
 
@@ -369,6 +370,7 @@ export const LIMITS = {
   INVITE_CODE_MAX: 24,
   DISPLAY_NAME_MAX: 80,
   PROFILE_NAME_MAX: 40,
+  PROFILE_EMAIL_MAX: 120,
   PROFILE_INITIALS_MAX: 3,
   EVENT_TITLE_MAX: 140,
   EVENT_LOCATION_MAX: 160,
