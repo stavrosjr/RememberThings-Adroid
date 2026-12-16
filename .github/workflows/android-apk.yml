@@ -38,8 +38,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-gradle-
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+- name: Install dependencies
+    run: npm install --legacy-peer-deps || (sleep 5 && npm cache clean --force && npm install --legacy-peer-deps)
 
       - name: Build web bundle
         env:
