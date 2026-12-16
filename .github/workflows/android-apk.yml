@@ -3,6 +3,9 @@ name: Build Android Debug APK
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '.github/**'
+      - '*.md'
   workflow_dispatch:
 
 jobs:
@@ -22,7 +25,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: '21' 
+          java-version: '21'
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -42,6 +45,15 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          fi
+
+      - name: Restore fixed debug keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
           fi
 
       - name: Build Debug APK & Print Signing SHA-1
