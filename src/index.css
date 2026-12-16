@@ -1,0 +1,165 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --color-linen: #FDFBF5;
+  --color-oat: #F4EFE0;
+  --color-umber: #0D1422;
+  --color-charcoal: #152036;
+  --color-bark: #223250;
+  --color-brand-50: #F2F4F8;
+  --color-brand-100: #DFE5EF;
+  --color-brand-200: #BFCBE0;
+  --color-brand-300: #94A8CA;
+  --color-brand-400: #6882B0;
+  --color-brand-500: #456091;
+  --color-brand-600: #2E4570;
+  --color-brand-700: #203151;
+  --color-brand-800: #18253E;
+  --color-brand-900: #111B2E;
+  --color-brand-950: #0B1220;
+  --color-gold-50: #FFFBEB;
+  --color-gold-100: #FFF4C2;
+  --color-gold-200: #FFE885;
+  --color-gold-300: #FFD94A;
+  --color-gold-400: #FFCB15;
+  --color-gold-500: #EAB308;
+  --color-gold-600: #B38300;
+  --color-gold-700: #8A6400;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #203151;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #FFCB15;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Safe area padding helpers for mobile/landscape notched displays */
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .px-safe {
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+  }
+
+  @media (min-width: 640px) {
+    .px-safe {
+      padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
+      padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
+    }
+  }
+
+  .px-safe-inset {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Short-landscape ergonomics (rotated phones, 7–8" tablets, Echo Show 8 in Silk) */
+@media (orientation: landscape) and (max-height: 620px) {
+  .cam-landscape-row {
+    flex-direction: row;
+  }
+  .cam-landscape-controls {
+    flex-direction: column-reverse;
+    justify-content: center;
+    width: 11rem;
+    border-top-width: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.12);
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+  .compact-landscape-header {
+    height: 48px !important;
+  }
+  .compact-landscape-cell {
+    min-height: 76px !important;
+  }
+}
+
+/* Warm subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.28);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.48);
+}
+
+/* Print stylesheet when printing a hospital appointment letter */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .printable-letter,
+  .printable-letter * {
+    visibility: visible;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .printable-letter {
+    position: fixed;
+    inset: 0;
+    background: white !important;
+    padding: 16px;
+  }
+}

@@ -1,0 +1,1024 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private pointer linking an authenticated user UID to their active shared family household.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "householdId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Active household document ID, or empty string if not currently in a household."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user pointer was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user pointer was last updated."
+        }
+      },
+      "required": ["userId", "householdId", "createdAt", "updatedAt"]
+    },
+    "InvitePointer": {
+      "title": "InvitePointer",
+      "description": "Non-enumerable lookup mapping a secret invite code to a household for joining.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]{8,24}$",
+          "description": "Uppercase alphanumeric household invite code."
+        },
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target household document ID."
+        },
+        "householdName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the target household shown while confirming join."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the household owner who created the invite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was generated."
+        }
+      },
+      "required": ["code", "householdId", "householdName", "createdBy", "createdAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Root container for a shared family calendar workspace and regional preferences.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Family or household name."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the creator/owner."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]{8,24}$",
+          "description": "Currently active share code for joining this household."
+        },
+        "bankHolidayRegion": {
+          "type": "string",
+          "enum": ["england-and-wales", "scotland", "northern-ireland"],
+          "description": "Default UK bank holiday division."
+        },
+        "councilName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Saved local council / education authority name."
+        },
+        "councilPostcode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 12,
+          "description": "Optional saved UK postcode used for council school holiday lookup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "ownerId", "inviteCode", "bankHolidayRegion", "councilName", "councilPostcode", "createdAt", "updatedAt"]
+    },
+    "HouseholdAccess": {
+      "title": "HouseholdAccess",
+      "description": "Master gate membership document authorizing an authenticated user UID within a household.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedViaCode": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]{8,24}$"
+        },
+        "linkedProfileId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Optional FamilyProfile ID linked to this authenticated Google account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "householdId", "displayName", "role", "joinedViaCode", "createdAt"]
+    },
+    "FamilyProfile": {
+      "title": "FamilyProfile",
+      "description": "Individual person or pet assigned to household events and reminders.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["parent", "child", "relative", "pet", "other"]
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^(blue|emerald|amber|rose|violet|cyan|slate|orange|#[0-9a-fA-F]{6})$"
+        },
+        "birthYear": {
+          "type": "integer",
+          "description": "Optional birth year (1900-2100)."
+        },
+        "birthDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Optional full birthday date (YYYY-MM-DD) used to auto-sync yearly birthday events."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["householdId", "name", "role", "initials", "color", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Scheduled calendar item covering school, health/hospital, sports, birthdays, school holidays, inset days, bank holidays, and general events.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": ["school", "health", "sports", "birthday", "school_holiday", "inset", "bank_holiday", "work", "other"]
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "allDay": {
+          "type": "boolean"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 5,
+          "pattern": "^(|([01][0-9]|2[0-3]):[0-5][0-9])$"
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 5,
+          "pattern": "^(|([01][0-9]|2[0-3]):[0-5][0-9])$"
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Up to 15 assigned family profile IDs (empty means everyone)."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "clinician": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["none", "daily", "weekly", "fortnightly", "monthly", "yearly", "custom"]
+        },
+        "recurrenceConfig": {
+          "type": "object",
+          "description": "Optional structured custom recurrence & stop-rule configuration ({ interval, unit, weekdays, endType, endDate, endCount })."
+        },
+        "birthYear": {
+          "type": "integer",
+          "description": "Optional birth year for birthday/milestone events (1900-2100)."
+        },
+        "childcareNeeded": {
+          "type": "boolean"
+        },
+        "checklist": {
+          "type": "array",
+          "description": "Up to 25 preparation checklist items ({ id, text, done })."
+        },
+        "sourceTag": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "sourceUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "pattern": "^(|https?://.+)$"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "letterId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Optional linked AppointmentLetter document ID."
+        },
+        "referenceNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Optional NHS or clinic appointment reference number."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "title",
+        "category",
+        "startDate",
+        "endDate",
+        "allDay",
+        "startTime",
+        "endTime",
+        "memberIds",
+        "location",
+        "clinician",
+        "recurrence",
+        "childcareNeeded",
+        "checklist",
+        "sourceTag",
+        "sourceUrl",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppointmentLetter": {
+      "title": "AppointmentLetter",
+      "description": "Household-synced compressed JPEG scan of a hospital or clinic letter (appointments, clinic summaries, test results, referrals, or discharge notes) with extracted metadata.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg"]
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Original document page count (1-50)."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 450000,
+          "description": "Compressed base64 JPEG data URL (data:image/jpeg;base64,...)."
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "hospital": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "appointmentDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "letterDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "Printed date on the letter itself (YYYY-MM-DD or empty string)."
+        },
+        "letterCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "enum": ["appointment", "clinical", "result", "referral", "discharge", "other"],
+          "description": "Type of hospital correspondence."
+        },
+        "referenceNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "contactPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "extractedSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 3000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "eventId",
+        "title",
+        "fileName",
+        "mimeType",
+        "pageCount",
+        "imageDataUrl",
+        "patientName",
+        "hospital",
+        "department",
+        "appointmentDate",
+        "referenceNumber",
+        "contactPhone",
+        "extractedSummary",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReminderNote": {
+      "title": "ReminderNote",
+      "description": "Worth-remembering note, household checklist item, or dated renewal.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "topic": {
+          "type": "string",
+          "enum": ["renewal", "school", "health", "home", "pet", "shopping", "other"]
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Up to 15 assigned family profile IDs."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["none", "daily", "weekly", "fortnightly", "monthly", "yearly", "custom"],
+          "description": "Optional repeat cadence for roll-forward reminders."
+        },
+        "recurrenceConfig": {
+          "type": "object",
+          "description": "Optional structured custom recurrence & stop-rule configuration ({ interval, unit, weekdays, endType, endDate, endCount })."
+        },
+        "recurrenceCompleted": {
+          "type": "integer",
+          "description": "Optional count of completed occurrences for recurring reminders (0-10000)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["householdId", "title", "topic", "dueDate", "pinned", "completed", "memberIds", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SchoolTimetable": {
+      "title": "SchoolTimetable",
+      "description": "Per-child school lesson timetable supporting 1-week and 2-week (Week A/B or Week 1/2) rotations imported from SIMS ID screenshots or edited manually.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "childId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Profile ID of the child this timetable belongs to."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Optional year group, form, or term label shown beside the child's name (e.g. Year 8 · 8B)."
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional school name."
+        },
+        "rotation": {
+          "type": "string",
+          "enum": ["single", "two_week"],
+          "description": "Whether the timetable repeats every week or alternates across 2 weeks."
+        },
+        "weekStyle": {
+          "type": "string",
+          "enum": ["AB", "12"],
+          "description": "Display style for 2-week timetables (Week A/B or Week 1/2)."
+        },
+        "anchorMonday": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Reference Monday ISO date used to compute the active Week A/B."
+        },
+        "anchorWeek": {
+          "type": "string",
+          "enum": ["A", "B"],
+          "description": "Which timetable week falls on anchorMonday."
+        },
+        "skipHolidayWeeks": {
+          "type": "boolean",
+          "description": "When true, pauses Week A/B alternation across full saved school_holiday weeks."
+        },
+        "showOnMyDay": {
+          "type": "boolean",
+          "description": "Whether to include this child's lessons in the compact Today's lessons card on My Day."
+        },
+        "lessons": {
+          "type": "array",
+          "description": "Up to 120 structured lesson maps ({ id, week, day, period, startTime, endTime, subject, room, teacher, kind, ingredientsByDate?, ingredientsEnabled?, ingredientsText?, ingredientsDates? })."
+        },
+        "sourceNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Short provenance note such as Imported from SIMS ID."
+        },
+        "shareToken": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "pattern": "^(|[a-zA-Z0-9]{24,40})$",
+          "description": "Optional active secret share token pointing to /timetableShares/{shareToken}."
+        },
+        "shareHideTeachers": {
+          "type": "boolean",
+          "description": "When true, strips teacher names from the read-only shared timetable snapshot."
+        },
+        "shareHideSchool": {
+          "type": "boolean",
+          "description": "When true, omits schoolName from the read-only shared timetable snapshot."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "childId",
+        "label",
+        "schoolName",
+        "rotation",
+        "weekStyle",
+        "anchorMonday",
+        "anchorWeek",
+        "skipHolidayWeeks",
+        "showOnMyDay",
+        "lessons",
+        "sourceNote",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimetableShare": {
+      "title": "TimetableShare",
+      "description": "Isolated, non-enumerable read-only snapshot of a single child's timetable shared via an unguessable secret token (no household PII or calendar events).",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9]{24,40}$"
+        },
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timetableId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "childName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "childInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3
+        },
+        "childColor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^(blue|emerald|amber|rose|violet|cyan|slate|orange|#[0-9a-fA-F]{6})$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "hideTeachers": {
+          "type": "boolean"
+        },
+        "hideSchool": {
+          "type": "boolean"
+        },
+        "rotation": {
+          "type": "string",
+          "enum": ["single", "two_week"]
+        },
+        "weekStyle": {
+          "type": "string",
+          "enum": ["AB", "12"]
+        },
+        "anchorMonday": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "anchorWeek": {
+          "type": "string",
+          "enum": ["A", "B"]
+        },
+        "skipHolidayWeeks": {
+          "type": "boolean"
+        },
+        "holidayMondays": {
+          "type": "array",
+          "description": "Up to 30 anonymous YYYY-MM-DD Monday dates of full school holiday weeks so 2-week rotation skips breaks accurately."
+        },
+        "lessons": {
+          "type": "array",
+          "description": "Up to 120 structured lesson maps including optional ingredientsByDate (teacher strings stripped when hideTeachers is true)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "token",
+        "householdId",
+        "timetableId",
+        "active",
+        "childName",
+        "childInitials",
+        "childColor",
+        "label",
+        "schoolName",
+        "hideTeachers",
+        "hideSchool",
+        "rotation",
+        "weekStyle",
+        "anchorMonday",
+        "anchorWeek",
+        "skipHolidayWeeks",
+        "holidayMondays",
+        "lessons",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkRotaConfig": {
+      "title": "WorkRotaConfig",
+      "description": "Per-member editable default shift hours (LD, TW, N, D, DO) and latest imported rota version metadata.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultShifts": {
+          "type": "object",
+          "description": "Editable shift start/end/duration defaults for LD, TW, N, D, and DO codes."
+        },
+        "lastUpdatedStamp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48
+        },
+        "lastImportedAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "profileId",
+        "defaultShifts",
+        "lastUpdatedStamp",
+        "lastImportedAt",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyListItem": {
+      "title": "FamilyListItem",
+      "description": "Item in shared family shopping list (CinnaNone & RememberThings).",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "quantityCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "addedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addedByColor": {
+          "type": "string",
+          "maxLength": 7
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "recipeTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "checkedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "priceQuotes": {
+          "type": "array",
+          "maxItems": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "itemId",
+        "listId",
+        "ownerUid",
+        "name",
+        "amount",
+        "quantityCount",
+        "addedByUid",
+        "addedByName",
+        "addedByColor",
+        "note",
+        "recipeTitle",
+        "checked",
+        "checkedByName",
+        "priceQuotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account pointer storing the active household ID."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InvitePointer" },
+      "description": "Non-enumerable lookup mapping a secret invite code to a household ID."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Shared family household configuration and regional defaults."
+    },
+    "/households/{householdId}/access/{memberUid}": {
+      "schema": { "$ref": "#/entities/HouseholdAccess" },
+      "description": "Authenticated user access control membership documents."
+    },
+    "/households/{householdId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/FamilyProfile" },
+      "description": "Family members (adults, children, relatives, pets) assigned to events."
+    },
+    "/households/{householdId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "All family calendar events, appointments, birthdays, holidays, work shifts, and inset days."
+    },
+    "/households/{householdId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/ReminderNote" },
+      "description": "Pinned worth-remembering notes and renewal checklists."
+    },
+    "/households/{householdId}/letters/{letterId}": {
+      "schema": { "$ref": "#/entities/AppointmentLetter" },
+      "description": "Lazy-loaded household-synced compressed JPEG copies of scanned hospital and clinic appointment letters."
+    },
+    "/households/{householdId}/timetables/{timetableId}": {
+      "schema": { "$ref": "#/entities/SchoolTimetable" },
+      "description": "Per-child structured school lesson timetables synced across the household."
+    },
+    "/households/{householdId}/workRotas/{profileId}": {
+      "schema": { "$ref": "#/entities/WorkRotaConfig" },
+      "description": "Per-adult work rota shift hour defaults and version sync metadata."
+    },
+    "/timetableShares/{shareToken}": {
+      "schema": { "$ref": "#/entities/TimetableShare" },
+      "description": "Non-enumerable read-only single-child timetable snapshots accessed by exact unguessable share token."
+    },
+    "/families/{familyId}/familyLists/{itemId}": {
+      "schema": { "$ref": "#/entities/FamilyListItem" },
+      "description": "Shared family shopping list items tagged to family members across CinnaNone and RememberThings."
+    }
+  }
+}

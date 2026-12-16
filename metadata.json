@@ -1,0 +1,10 @@
+{
+  "name": "RememberThings",
+  "description": "Shared family diary for school dates and clubs, hospital appointments with letter scanning, sports, birthdays, local council term dates, inset days, UK bank holidays, and everyday reminders.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
