@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "1027478711630-4k1jpmknfk4hlcq5ouscfh5tm003m7rv.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rememberthings.app",
+            "certificate_hash": "e89e9dddf078a56332d8c65dc153b6d9d67af87d"
+          }
+        },
+        {
           "client_id": "1027478711630-53690ro8skujtjvnb6mcnsofbjdljtc7.apps.googleusercontent.com",
           "client_type": 3
         }
