@@ -1194,14 +1194,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           google: {
             webClientId,
             mode: 'online',
+            skipAuthOnlyAuthorizationAfterSignIn: true,
           },
         });
 
         const response = await SocialLogin.login({
           provider: 'google',
-          options: {
-            scopes: ['email', 'profile'],
-          },
+          options: {},
         });
 
         const idToken =

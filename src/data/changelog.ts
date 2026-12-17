@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.22.2';
+export const APP_VERSION = '1.22.3';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.22.3',
+    changeType: 'patch',
+    date: '16 Dec 2026',
+    title: 'Fix Android APK Google Sign-In scopes error',
+    items: [
+      'Removed redundant default scopes and skipped auth-only authorization on native Google login, and implemented ModifiedMainActivityForSocialLoginPlugin in MainActivity.java.',
+    ],
+  },
   {
     version: '1.22.2',
     changeType: 'patch',

@@ -312,7 +312,7 @@ async function ensureSocialLoginInitialized(): Promise<void> {
     google: {
       webClientId,
       mode: 'online',
-      skipAuthOnlyAuthorizationAfterSignIn: false,
+      skipAuthOnlyAuthorizationAfterSignIn: true,
     },
   }).catch((err) => {
     socialLoginInitPromise = null;
@@ -333,19 +333,26 @@ export async function signInWithNativeGoogle(options?: {
   includeCalendarScopes?: boolean;
 }): Promise<NativeGoogleSignInResult> {
   await ensureSocialLoginInitialized();
-  const scopes = options?.includeCalendarScopes
-    ? ['email', 'profile', ...GOOGLE_CALENDAR_SCOPES]
-    : ['email', 'profile'];
+  const loginOptions: {
+    scopes?: string[];
+    style: 'standard' | 'bottom';
+    filterByAuthorizedAccounts: boolean;
+    autoSelectEnabled: boolean;
+    forceRefreshToken: boolean;
+  } = {
+    style: 'standard',
+    filterByAuthorizedAccounts: false,
+    autoSelectEnabled: false,
+    forceRefreshToken: Boolean(options?.includeCalendarScopes),
+  };
+
+  if (options?.includeCalendarScopes) {
+    loginOptions.scopes = ['email', 'profile', ...GOOGLE_CALENDAR_SCOPES];
+  }
 
   const response = await SocialLogin.login({
     provider: 'google',
-    options: {
-      scopes,
-      style: 'standard',
-      filterByAuthorizedAccounts: false,
-      autoSelectEnabled: false,
-      forceRefreshToken: Boolean(options?.includeCalendarScopes),
-    },
+    options: loginOptions,
   });
 
   const result = response.result;
