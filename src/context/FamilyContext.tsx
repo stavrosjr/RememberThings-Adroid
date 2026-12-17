@@ -573,11 +573,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         reminders,
         letters,
         timetables,
+        profiles,
+        publicBankHolidays,
         prefs,
       });
     }, 450);
     return () => window.clearTimeout(timerId);
-  }, [hasHousehold, dataLoading, events, reminders, letters, timetables]);
+  }, [hasHousehold, dataLoading, events, reminders, letters, timetables, profiles, publicBankHolidays]);
 
   // Reconcile Firestore connection, cached bank holidays, and local notifications when returning online
   useEffect(() => {
@@ -597,11 +599,19 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         });
         const prefs = getNotificationPrefs();
         if (prefs.enabled) {
-          void reconcileLocalNotifications({ events, reminders, letters, timetables, prefs });
+          void reconcileLocalNotifications({
+            events,
+            reminders,
+            letters,
+            timetables,
+            profiles,
+            publicBankHolidays,
+            prefs,
+          });
         }
       }
     });
-  }, [hasHousehold, bankHolidayRegion, events, reminders, letters, timetables]);
+  }, [hasHousehold, bankHolidayRegion, events, reminders, letters, timetables, profiles, publicBankHolidays]);
 
   // Watch private /users/{uid} pointer for active householdId, with automatic fallback querying of families collection by ownerUid, memberUids, ownerId, or members
   const userUid = user?.uid ?? '';

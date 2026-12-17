@@ -1,9 +1,9 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications';
-import type { AppView, AppointmentLetter, FamilyEvent, ReminderNote, SchoolTimetable } from '../types';
+import type { AppView, AppointmentLetter, FamilyEvent, FamilyProfile, ReminderNote, SchoolTimetable } from '../types';
 import { addDaysISO, getTodayISO, parseISODate } from '../utils/dateUtils';
 import { expandSingleEventOccurrences } from '../utils/recurrenceUtils';
-import { getWeekdayNumber, resolveActiveTimetableWeek, sortTimetableLessons } from '../utils/timetableUtils';
+import { deriveTimetableDayExtrasForDate, isPeKitReminder, type PublicBankHoliday } from '../utils/schoolCalendarUtils';
 import { isNativePlatform } from './nativePlatform';
 
 const PREFS_STORAGE_KEY = 'rememberthings_notif_prefs_v1';
@@ -318,25 +318,35 @@ export function buildDailyTimelineSummary(params: {
   reminders: ReminderNote[];
   letters?: AppointmentLetter[];
   timetables?: SchoolTimetable[];
+  profiles?: FamilyProfile[];
+  publicBankHolidays?: PublicBankHoliday[];
   todayISO?: string;
 }): DailyTimelineSummary {
   const todayISO = params.todayISO || getTodayISO();
 
   interface TimelineEntry {
-    timeMinutes: number; // 0..1440 for sorting, or 9999 for untimed
+    timeMinutes: number; // 0..1440 for sorting, or 9000+ for untimed
     displayTime: string;
     label: string;
     detail?: string;
-    isTask?: boolean;
+    kind: 'birthday' | 'timed' | 'all-day' | 'school-gear' | 'task';
   }
 
   const entries: TimelineEntry[] = [];
 
-  // 1. Events today
+  // 1. Events today: Main timed events, Birthdays, and All-Day milestones
   for (const event of params.events) {
     const occurrences = expandSingleEventOccurrences(event, todayISO, todayISO);
     for (const _occ of occurrences) {
-      if (!event.allDay && event.startTime) {
+      if (event.category === 'birthday') {
+        entries.push({
+          timeMinutes: -1, // Highlight birthdays at the very top of the day
+          displayTime: '🎂',
+          label: `Birthday: ${event.title}`,
+          detail: event.location || undefined,
+          kind: 'birthday',
+        });
+      } else if (!event.allDay && event.startTime) {
         const [hh = 0, mm = 0] = event.startTime.split(':').map(Number);
         const mins = hh * 60 + mm;
         entries.push({
@@ -344,61 +354,84 @@ export function buildDailyTimelineSummary(params: {
           displayTime: formatEventTime(event.startTime),
           label: event.title,
           detail: event.location || undefined,
+          kind: 'timed',
         });
       } else {
+        const labelPrefix =
+          event.category === 'inset'
+            ? 'School inset day'
+            : event.category === 'school_holiday'
+              ? 'School holiday'
+              : event.category === 'bank_holiday'
+                ? 'Bank holiday'
+                : 'All day';
         entries.push({
-          timeMinutes: 9999,
+          timeMinutes: 9100,
           displayTime: 'All day',
-          label: event.title,
-          detail: event.category === 'birthday' ? 'Birthday' : event.location || undefined,
+          label: `${labelPrefix}: ${event.title}`,
+          detail: event.location || undefined,
+          kind: 'all-day',
         });
       }
     }
   }
 
-  // 2. School Lessons today
-  const weekday = getWeekdayNumber(todayISO);
-  if (weekday && params.timetables && params.timetables.length > 0) {
-    for (const tt of params.timetables) {
-      if (tt.showOnMyDay === false) continue;
-      const weekCode = resolveActiveTimetableWeek(tt, todayISO, params.events);
-      const dayLessons = sortTimetableLessons(
-        tt.lessons.filter(
-          (l) =>
-            l.day === weekday &&
-            (tt.rotation === 'single' ? true : l.week === weekCode) &&
-            l.kind !== 'break' &&
-            l.kind !== 'registration'
-        )
-      );
-      for (const l of dayLessons) {
-        if (l.startTime) {
-          const [hh = 0, mm = 0] = l.startTime.split(':').map(Number);
-          const mins = hh * 60 + mm;
-          const roomTag = l.room ? ` (${l.room})` : '';
-          entries.push({
-            timeMinutes: mins,
-            displayTime: formatEventTime(l.startTime),
-            label: `${l.subject}${roomTag}`,
-            detail: tt.label || undefined,
-          });
-        }
+  // 2. School things to remember (PE kit, swimming bag, catering/cooking ingredients)
+  // Note: Period-by-period class timetable lessons (Maths, Science, etc.) are intentionally omitted.
+  let hasDerivedPe = false;
+  if (params.timetables && params.timetables.length > 0) {
+    try {
+      const extras = deriveTimetableDayExtrasForDate(todayISO, {
+        timetables: params.timetables,
+        profiles: params.profiles || [],
+        events: params.events,
+        publicBankHolidays: params.publicBankHolidays || [],
+        todayISO,
+      });
+
+      if (extras.peKit) {
+        hasDerivedPe = true;
+        entries.push({
+          timeMinutes: 9200,
+          displayTime: '🎒',
+          label: extras.peKit.label,
+          kind: 'school-gear',
+        });
       }
+
+      for (const ing of extras.ingredients) {
+        const prefix = ing.childName ? `${ing.childName}: ` : '';
+        const itemsText = ing.rawText ? ing.rawText.replace(/\n+/g, ', ') : ing.items.join(', ');
+        entries.push({
+          timeMinutes: 9250,
+          displayTime: '🍳',
+          label: `${prefix}${ing.subject} ingredients (${itemsText || 'prep required'})`,
+          kind: 'school-gear',
+        });
+      }
+    } catch {
+      // fallback gracefully if extras calculation encounters missing metadata
     }
   }
 
-  // 3. Reminders due today
+  // 3. Reminders due today (including kit reminders not derived above and general tasks)
   for (const rem of params.reminders) {
     if (rem.completed || rem.dueDate !== todayISO) continue;
+
+    // Avoid duplicate PE kit entry if already derived from school timetables
+    if (hasDerivedPe && isPeKitReminder(rem)) continue;
+
+    const isSchoolTopic = rem.topic === 'school';
     entries.push({
-      timeMinutes: 10000,
-      displayTime: '•',
+      timeMinutes: isSchoolTopic ? 9300 : 9500,
+      displayTime: isSchoolTopic ? '🎒' : '•',
       label: rem.title,
-      isTask: true,
+      detail: rem.notes || undefined,
+      kind: isSchoolTopic ? 'school-gear' : 'task',
     });
   }
 
-  // Sort entries: timed items ascending, followed by all-day and reminders
+  // Sort entries: birthdays first (-1), then timed items (0..1440), then all-day, school gear, tasks
   entries.sort((a, b) => {
     if (a.timeMinutes !== b.timeMinutes) return a.timeMinutes - b.timeMinutes;
     return a.label.localeCompare(b.label);
@@ -410,7 +443,7 @@ export function buildDailyTimelineSummary(params: {
     return {
       title: "Today's Schedule",
       body: 'Nothing scheduled for today. Enjoy your day!',
-      inboxList: ['No events or tasks scheduled for today.'],
+      inboxList: ['No events or reminders for today.'],
       largeBody: 'Nothing scheduled for today.',
       summaryText: 'My Day · Clear',
       itemCount: 0,
@@ -418,26 +451,44 @@ export function buildDailyTimelineSummary(params: {
   }
 
   const formattedLines = entries.map((entry) => {
-    if (entry.isTask) {
+    if (entry.kind === 'task') {
       return `• ${entry.label}`;
     }
-    if (entry.displayTime === 'All day') {
-      return `All day: ${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
+    if (entry.kind === 'birthday') {
+      return `${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
+    }
+    if (entry.kind === 'school-gear') {
+      return `${entry.displayTime} ${entry.label}`;
+    }
+    if (entry.kind === 'all-day') {
+      return `${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
     }
     return `${entry.displayTime} – ${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
   });
 
-  // Pick concise collapsed body preview
+  // Pick concise collapsed body preview highlighting birthdays, next timed events, or key school gear
   const now = new Date();
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const nextUpcoming = entries.find((e) => e.timeMinutes >= currentMinutes && e.timeMinutes < 9999);
+  const birthdayItem = entries.find((e) => e.kind === 'birthday');
+  const nextUpcoming = entries.find((e) => e.timeMinutes >= currentMinutes && e.timeMinutes < 9000);
+  const gearItem = entries.find((e) => e.kind === 'school-gear');
 
   let body = '';
-  if (nextUpcoming) {
+  if (birthdayItem) {
+    if (nextUpcoming) {
+      body = `${birthdayItem.label} · Next: ${nextUpcoming.displayTime} ${nextUpcoming.label}`;
+    } else if (gearItem) {
+      body = `${birthdayItem.label} · ${gearItem.label}`;
+    } else {
+      body = `${birthdayItem.label}${itemCount > 1 ? ` · +${itemCount - 1} more today` : ''}`;
+    }
+  } else if (nextUpcoming) {
     const remainingCount = entries.filter((e) => e !== nextUpcoming).length;
     body = `Next: ${nextUpcoming.displayTime} ${nextUpcoming.label}${
       remainingCount > 0 ? ` · +${remainingCount} more today` : ''
     }`;
+  } else if (gearItem) {
+    body = `${gearItem.label}${itemCount > 1 ? ` · +${itemCount - 1} more items` : ''}`;
   } else {
     body = formattedLines.slice(0, 2).join(' · ');
     if (formattedLines.length > 2) {
@@ -478,6 +529,8 @@ export async function reconcileLocalNotifications(params: {
   reminders: ReminderNote[];
   letters: AppointmentLetter[];
   timetables?: SchoolTimetable[];
+  profiles?: FamilyProfile[];
+  publicBankHolidays?: PublicBankHoliday[];
   prefs?: NotificationPreferences;
 }): Promise<number> {
   const prefs = params.prefs || getNotificationPrefs();
@@ -498,6 +551,8 @@ export async function reconcileLocalNotifications(params: {
     reminders: params.reminders,
     letters: params.letters,
     timetables: params.timetables,
+    profiles: params.profiles,
+    publicBankHolidays: params.publicBankHolidays,
     todayISO,
   });
 
@@ -757,17 +812,19 @@ export async function sendTestLocalNotification(
       try {
         if (type === 'briefing') {
           const summary = overrideSummary || {
-            title: "Today's Schedule (3 items)",
-            body: 'Next: 11:30 Hospital ENT (St. Thomas) · 2 more today',
+            title: "Today's Schedule (4 items)",
+            body: 'Birthday: Leo · Next: 11:30 Hospital ENT (St. Thomas) · +2 more',
             inboxList: [
-              '08:45 – Registration & Maths (Room S14)',
+              '🎂 Birthday: Leo',
               '11:30 – Hospital ENT Appointment (St. Thomas)',
               '15:30 – Pick up Leo from School',
+              '🎒 PE kit · Leo',
+              '• Sign school trip consent form',
             ],
             largeBody:
-              '08:45 – Registration & Maths (Room S14)\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School',
-            summaryText: '3 items today',
-            itemCount: 3,
+              '🎂 Birthday: Leo\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School\n🎒 PE kit · Leo\n• Sign school trip consent form',
+            summaryText: '4 items today',
+            itemCount: 4,
           };
           new Notification(summary.title, {
             body: summary.largeBody,
@@ -794,17 +851,19 @@ export async function sendTestLocalNotification(
 
   if (type === 'briefing') {
     const summary = overrideSummary || {
-      title: "Today's Schedule (3 items)",
-      body: 'Next: 11:30 Hospital ENT (St. Thomas) · 2 more today',
+      title: "Today's Schedule (4 items)",
+      body: 'Birthday: Leo · Next: 11:30 Hospital ENT (St. Thomas) · +2 more',
       inboxList: [
-        '08:45 – Registration & Maths (Room S14)',
+        '🎂 Birthday: Leo',
         '11:30 – Hospital ENT Appointment (St. Thomas)',
         '15:30 – Pick up Leo from School',
+        '🎒 PE kit · Leo',
+        '• Sign school trip consent form',
       ],
       largeBody:
-        '08:45 – Registration & Maths (Room S14)\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School',
-      summaryText: '3 items today',
-      itemCount: 3,
+        '🎂 Birthday: Leo\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School\n🎒 PE kit · Leo\n• Sign school trip consent form',
+      summaryText: '4 items today',
+      itemCount: 4,
     };
 
     await LocalNotifications.schedule({

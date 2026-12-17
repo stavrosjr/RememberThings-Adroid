@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.23.0';
+export const APP_VERSION = '1.23.1';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.23.1',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Focus daily briefing notification on main events, birthdays & school gear',
+    items: [
+      'Filtered daily schedule notifications to focus on main events, birthdays, school items to remember (PE kit, swimming gear, Food Tech ingredients), and tasks, omitting classroom period-by-period timetables.',
+    ],
+  },
   {
     version: '1.23.0',
     changeType: 'minor',

@@ -300,7 +300,7 @@ export function PWAInstallSettingsSection() {
  * manages local event/reminder notifications, lead times, quiet hours, and offline cache sync.
  */
 export function DeviceNotificationsSection() {
-  const { household, events, reminders, letters, timetables, showToast } = useFamily();
+  const { household, events, reminders, letters, timetables, profiles, publicBankHolidays, showToast } = useFamily();
   const isOnline = useOnlineStatus();
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => getNotificationPrefs());
   const [permission, setPermission] = useState<
@@ -347,6 +347,8 @@ export function DeviceNotificationsSection() {
       reminders,
       letters,
       timetables,
+      profiles,
+      publicBankHolidays,
       prefs: next,
     });
     setScheduledCount(count);
@@ -361,6 +363,8 @@ export function DeviceNotificationsSection() {
         reminders,
         letters,
         timetables,
+        profiles,
+        publicBankHolidays,
         prefs,
       });
       setScheduledCount(count);
