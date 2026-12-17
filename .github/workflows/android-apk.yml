@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: RememberThings Debug APK
 
 on:
   push:
@@ -11,6 +11,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -81,8 +83,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug signingReport
 
+      - name: Read app version from package.json
+        id: version
+        run: echo "APP_VERSION=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+
+      - name: Rename Debug APK with version
+        run: |
+          mv android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/debug/RememberThings-${{ steps.version.outputs.APP_VERSION }}.apk"
+
+      - name: Publish Versioned APK to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ steps.version.outputs.APP_VERSION }}
+          name: RememberThings ${{ steps.version.outputs.APP_VERSION }}
+          files: android/app/build/outputs/apk/debug/RememberThings-${{ steps.version.outputs.APP_VERSION }}.apk
+          make_latest: true
+
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: rememberthings-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/RememberThings-${{ steps.version.outputs.APP_VERSION }}.apk
