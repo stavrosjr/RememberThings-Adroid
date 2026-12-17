@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.22.3';
+export const APP_VERSION = '1.22.11';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,78 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.22.11',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Restore live sync and invite joining for legacy households workspaces',
+    items: [
+      'Supported both /families and legacy /households workspace collections in startup resolution, invite joining, real-time listeners, and Firestore access rules.',
+    ],
+  },
+  {
+    version: '1.22.10',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Surface exact family read error vs missing document during invite join',
+    items: [
+      'Checked families/{householdId} directly from server without swallowing read errors and added inviteCode query fallback when an invite pointer is stale.',
+    ],
+  },
+  {
+    version: '1.22.9',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Create access record before memberUids update and harden family update rules',
+    items: [
+      'Sequenced access record creation via invite proof ahead of memberUids update, guarded email_verified token lookups and untouched memberEmails checks in Firestore rules, and redeployed rules.',
+    ],
+  },
+  {
+    version: '1.22.8',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Remove duplicate Firestore rules helpers and redeploy rules',
+    items: [
+      'Removed duplicate helper function definitions in firestore.rules and redeployed rules to Firestore while keeping join step diagnostics active for verification.',
+    ],
+  },
+  {
+    version: '1.22.7',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Add step-by-step join household error diagnostics',
+    items: [
+      'Split joinHousehold into individually reported Step 1/2/3 writes and surfaced the exact failing step, error code, and message in AuthGate.',
+    ],
+  },
+  {
+    version: '1.22.6',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Fix permission denied error when joining a household by invite code',
+    items: [
+      'Sequenced family membership updates ahead of access record creation and updated Firestore rules to verify invite proof and nullable memberEmails.',
+    ],
+  },
+  {
+    version: '1.22.5',
+    changeType: 'patch',
+    date: '16 Dec 2026',
+    title: 'Allow memberEmails self-append in Firestore family join rules',
+    items: [
+      'Updated Firestore security rules so joining a household by invite code can append the user email to memberEmails alongside memberUids.',
+    ],
+  },
+  {
+    version: '1.22.4',
+    changeType: 'patch',
+    date: '16 Dec 2026',
+    title: 'Fix household startup permission errors before access link completes',
+    items: [
+      'Gated subcollection listeners until server household membership and access documents are verified/linked, and split joinHousehold email sync from the initial memberUids batch.',
+    ],
+  },
   {
     version: '1.22.3',
     changeType: 'patch',

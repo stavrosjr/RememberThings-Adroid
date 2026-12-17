@@ -16,6 +16,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -394,10 +395,13 @@ function sanitizeTime(raw: string, allDay: boolean): string {
   return PATTERNS.TIME.test(val) ? val : '';
 }
 
+type HouseholdCollectionRoot = 'families' | 'households';
+
 export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [householdId, setHouseholdId] = useState<string>('');
+  const [householdRoot, setHouseholdRoot] = useState<HouseholdCollectionRoot>('families');
   const [householdLoading, setHouseholdLoading] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -521,6 +525,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!nextUser) {
         clearGoogleAccessToken();
         setGoogleCalendarConnected(false);
+        setHouseholdRoot('families');
         setHouseholdId('');
         setHousehold(null);
         setAccessMembers([]);
@@ -632,9 +637,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
 
-    async function queryFirstFamily(constraints: QueryConstraint[]) {
+    async function queryFirstWorkspace(rootCol: HouseholdCollectionRoot, constraints: QueryConstraint[]) {
       try {
-        const snap = await getDocs(query(collection(db, 'families'), ...constraints, limit(1)));
+        const snap = await getDocs(query(collection(db, rootCol), ...constraints, limit(1)));
         return snap.empty ? null : snap.docs[0];
       } catch {
         return null;
@@ -642,6 +647,46 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     }
 
     let staleHouseholdId = '';
+    let initialResolveComplete = false;
+    let currentResolvedId = '';
+
+    async function getDocPreferServer(ref: ReturnType<typeof doc>) {
+      try {
+        return await getDocFromServer(ref);
+      } catch (err) {
+        const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+        if (code.includes('permission')) throw err;
+        return await getDoc(ref);
+      }
+    }
+
+    async function resolveWorkspaceById(fid: string) {
+      const [familySnap, familyAccessSnap] = await Promise.all([
+        getDocPreferServer(doc(db, 'families', fid)).catch(() => null),
+        getDocPreferServer(doc(db, 'families', fid, 'access', userUid)).catch(() => null),
+      ]);
+      if (familySnap?.exists()) {
+        return {
+          root: 'families' as const,
+          docSnap: familySnap,
+          accessSnap: familyAccessSnap,
+        };
+      }
+
+      const [hhSnap, hhAccessSnap] = await Promise.all([
+        getDocPreferServer(doc(db, 'households', fid)).catch(() => null),
+        getDocPreferServer(doc(db, 'households', fid, 'access', userUid)).catch(() => null),
+      ]);
+      if (hhSnap?.exists()) {
+        return {
+          root: 'households' as const,
+          docSnap: hhSnap,
+          accessSnap: hhAccessSnap,
+        };
+      }
+
+      return null;
+    }
 
     function isFamilyMemberRecord(d: Record<string, unknown>, uid: string, email: string): boolean {
       const inMemberEmails =
@@ -657,23 +702,24 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
     }
 
-    async function ensureFamilyAccessAndMemberUid(fid: string, d: Record<string, unknown>) {
+    async function ensureFamilyAccessAndMemberUid(
+      rootCol: HouseholdCollectionRoot,
+      fid: string,
+      d: Record<string, unknown>
+    ): Promise<boolean> {
       const existingMemberUids = Array.isArray(d.memberUids) ? d.memberUids : [];
-      if (!existingMemberUids.includes(userUid)) {
-        try {
-          await updateDoc(doc(db, 'families', fid), {
-            memberUids: arrayUnion(userUid),
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // Ignore if user cannot update memberUids or offline
-        }
-      }
+      let memberLinked =
+        d.ownerUid === userUid ||
+        d.ownerId === userUid ||
+        existingMemberUids.includes(userUid);
 
+      let hasAccessDoc = false;
       try {
-        const accessRef = doc(db, 'families', fid, 'access', userUid);
-        const accessSnap = await getDoc(accessRef);
-        if (!accessSnap.exists()) {
+        const accessRef = doc(db, rootCol, fid, 'access', userUid);
+        const accessSnap = await getDocPreferServer(accessRef);
+        if (accessSnap.exists()) {
+          hasAccessDoc = true;
+        } else {
           const isFamilyOwnerUser = d.ownerUid === userUid || d.ownerId === userUid;
           const displayName =
             (user?.displayName || (isFamilyOwnerUser ? 'Family Owner' : 'Family Member'))
@@ -689,17 +735,48 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             joinedViaCode,
             createdAt: serverTimestamp(),
           });
+          hasAccessDoc = true;
         }
       } catch {
         // Ignore if access doc creation fails
       }
+
+      if (!existingMemberUids.includes(userUid)) {
+        try {
+          await updateDoc(doc(db, rootCol, fid), {
+            memberUids: arrayUnion(userUid),
+            updatedAt: serverTimestamp(),
+          });
+          memberLinked = true;
+        } catch {
+          // Ignore if user cannot update memberUids or offline
+        }
+      }
+
+      if ((memberLinked || hasAccessDoc) && userEmail) {
+        const existingEmails = Array.isArray(d.memberEmails)
+          ? d.memberEmails.map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+          : [];
+        if (!existingEmails.includes(userEmail)) {
+          try {
+            await updateDoc(doc(db, rootCol, fid), {
+              memberEmails: arrayUnion(userEmail),
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-critical if email array update fails
+          }
+        }
+      }
+
+      return memberLinked || hasAccessDoc;
     }
 
     async function resolveFamily() {
       try {
         let userSnapExists = false;
         try {
-          const userSnap = await getDoc(doc(db, 'users', userUid));
+          const userSnap = await getDocPreferServer(doc(db, 'users', userUid));
           if (cancelled) return;
           userSnapExists = userSnap.exists();
           if (userSnapExists) {
@@ -707,51 +784,54 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             const fid = data.householdId || '';
             if (fid) {
               try {
-                const [familySnap, accessSnap] = await Promise.all([
-                  getDoc(doc(db, 'families', fid)),
-                  getDoc(doc(db, 'families', fid, 'access', userUid)).catch(() => null),
-                ]);
+                const found = await resolveWorkspaceById(fid);
                 if (cancelled) return;
-                if (familySnap.exists()) {
-                  const famData = familySnap.data() as Record<string, unknown>;
+                if (found) {
+                  const famData = found.docSnap.data() as Record<string, unknown>;
                   const belongs =
                     isFamilyMemberRecord(famData, userUid, userEmail) ||
-                    Boolean(accessSnap?.exists());
+                    Boolean(found.accessSnap?.exists());
                   if (belongs) {
-                    await ensureFamilyAccessAndMemberUid(fid, famData);
+                    const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData);
                     if (cancelled) return;
-                    setHouseholdId(fid);
-                    setHouseholdLoading(false);
-                    return;
+                    if (ready) {
+                      currentResolvedId = fid;
+                      setHouseholdRoot(found.root);
+                      setHouseholdId(fid);
+                      setHouseholdLoading(false);
+                      return;
+                    }
                   }
                 }
                 staleHouseholdId = fid;
               } catch {
-                // If lookup fails transiently, continue to query families
+                // If lookup fails transiently, continue to query families/households
               }
             }
           }
         } catch {
-          // Continue to families queries if /users/{uid} read fails
+          // Continue to workspace queries if /users/{uid} read fails
         }
 
-        // Query families collection by ownerUid, memberUids, ownerId, or members
+        // Query families collection by ownerUid, memberUids, ownerId, members, or memberEmails
+        let matchedRoot: HouseholdCollectionRoot = 'families';
         let matchedDoc =
-          (await queryFirstFamily([where('ownerUid', '==', userUid)])) ||
-          (await queryFirstFamily([where('memberUids', 'array-contains', userUid)])) ||
-          (await queryFirstFamily([where('ownerId', '==', userUid)])) ||
-          (await queryFirstFamily([where('members', 'array-contains', userUid)]));
+          (await queryFirstWorkspace('families', [where('ownerUid', '==', userUid)])) ||
+          (await queryFirstWorkspace('families', [where('memberUids', 'array-contains', userUid)])) ||
+          (await queryFirstWorkspace('families', [where('ownerId', '==', userUid)])) ||
+          (await queryFirstWorkspace('families', [where('members', 'array-contains', userUid)]));
 
         if (cancelled) return;
 
-        // If no UID match was found and we have an email, query memberEmails directly
         if (!matchedDoc && userEmail) {
-          matchedDoc = await queryFirstFamily([where('memberEmails', 'array-contains', userEmail)]);
+          matchedDoc = await queryFirstWorkspace('families', [
+            where('memberEmails', 'array-contains', userEmail),
+          ]);
         }
 
         if (cancelled) return;
 
-        // Fallback scan for legacy/object-based members (e.g. matching UID or email in members[])
+        // Fallback scan for legacy/object-based members in families
         if (!matchedDoc) {
           try {
             const allFamiliesSnap = await getDocs(query(collection(db, 'families'), limit(50)));
@@ -767,28 +847,53 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
         if (cancelled) return;
 
+        // Also check legacy /households collection when no match was found in /families
+        if (!matchedDoc) {
+          const hhMatch =
+            (await queryFirstWorkspace('households', [where('ownerUid', '==', userUid)])) ||
+            (await queryFirstWorkspace('households', [where('memberUids', 'array-contains', userUid)])) ||
+            (await queryFirstWorkspace('households', [where('ownerId', '==', userUid)])) ||
+            (await queryFirstWorkspace('households', [where('members', 'array-contains', userUid)])) ||
+            (userEmail
+              ? await queryFirstWorkspace('households', [
+                  where('memberEmails', 'array-contains', userEmail),
+                ])
+              : null);
+          if (cancelled) return;
+          if (hhMatch) {
+            matchedRoot = 'households';
+            matchedDoc = hhMatch;
+          }
+        }
+
+        if (cancelled) return;
+
         if (matchedDoc) {
           const foundId = matchedDoc.id;
           const foundData = matchedDoc.data() as Record<string, unknown>;
-          await ensureFamilyAccessAndMemberUid(foundId, foundData);
+          const ready = await ensureFamilyAccessAndMemberUid(matchedRoot, foundId, foundData);
           if (cancelled) return;
 
-          setHouseholdId(foundId);
-          setHouseholdLoading(false);
-          try {
-            const pointerPayload: Record<string, unknown> = {
-              userId: userUid,
-              householdId: foundId,
-              updatedAt: serverTimestamp(),
-            };
-            if (!userSnapExists) {
-              pointerPayload.createdAt = serverTimestamp();
+          if (ready) {
+            currentResolvedId = foundId;
+            setHouseholdRoot(matchedRoot);
+            setHouseholdId(foundId);
+            setHouseholdLoading(false);
+            try {
+              const pointerPayload: Record<string, unknown> = {
+                userId: userUid,
+                householdId: foundId,
+                updatedAt: serverTimestamp(),
+              };
+              if (!userSnapExists) {
+                pointerPayload.createdAt = serverTimestamp();
+              }
+              await setDoc(doc(db, 'users', userUid), pointerPayload, { merge: true });
+            } catch {
+              // Ignore user pointer cache write failure
             }
-            await setDoc(doc(db, 'users', userUid), pointerPayload, { merge: true });
-          } catch {
-            // Ignore user pointer cache write failure
+            return;
           }
-          return;
         }
 
         if (staleHouseholdId) {
@@ -802,11 +907,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             // Ignore clearing stale pointer
           }
         }
+        currentResolvedId = '';
+        setHouseholdRoot('families');
         setHouseholdId('');
       } catch (err) {
         console.error(err);
+        currentResolvedId = '';
+        setHouseholdRoot('families');
         setHouseholdId('');
       } finally {
+        initialResolveComplete = true;
         if (!cancelled) setHouseholdLoading(false);
       }
     }
@@ -816,11 +926,28 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     const unsubUser = onSnapshot(
       doc(db, 'users', userUid),
       (snap) => {
-        if (snap.exists() && !cancelled) {
-          const data = snap.data() as { householdId?: string };
-          const fid = data.householdId || '';
-          if (fid && fid !== staleHouseholdId) setHouseholdId(fid);
-        }
+        if (!initialResolveComplete || cancelled || !snap.exists()) return;
+        const data = snap.data() as { householdId?: string };
+        const fid = data.householdId || '';
+        if (!fid || fid === staleHouseholdId || fid === currentResolvedId) return;
+        void (async () => {
+          try {
+            const found = await resolveWorkspaceById(fid);
+            if (cancelled || !found) return;
+            const famData = found.docSnap.data() as Record<string, unknown>;
+            const belongs =
+              isFamilyMemberRecord(famData, userUid, userEmail) ||
+              Boolean(found.accessSnap?.exists());
+            if (!belongs) return;
+            const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData);
+            if (cancelled || !ready) return;
+            currentResolvedId = fid;
+            setHouseholdRoot(found.root);
+            setHouseholdId(fid);
+          } catch {
+            // Ignore transient pointer verification error
+          }
+        })();
       },
       () => {}
     );
@@ -863,9 +990,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const hhPath = `families/${householdId}`;
+    const hhPath = `${householdRoot}/${householdId}`;
     const unsubHousehold = onSnapshot(
-      doc(db, 'families', householdId),
+      doc(db, householdRoot, householdId),
       (snap) => {
         if (snap.exists()) {
           const d = snap.data();
@@ -889,6 +1016,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         const msg = error?.message || '';
         if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
           setHousehold(null);
+          setHouseholdRoot('families');
           setHouseholdId('');
           setDataLoading(false);
           return;
@@ -914,7 +1042,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const accessPath = `families/${householdId}/access`;
+    const accessPath = `${householdRoot}/${householdId}/access`;
     const unsubAccess = onSnapshot(
       query(collection(db, accessPath), where('householdId', '==', householdId)),
       (snap) => {
@@ -945,7 +1073,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const profilesPath = `families/${householdId}/profiles`;
+    const profilesPath = `${householdRoot}/${householdId}/profiles`;
     const unsubProfiles = onSnapshot(
       query(collection(db, profilesPath), where('householdId', '==', householdId)),
       (snap) => {
@@ -988,7 +1116,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const eventsPath = `families/${householdId}/events`;
+    const eventsPath = `${householdRoot}/${householdId}/events`;
     const unsubEvents = onSnapshot(
       query(collection(db, eventsPath), where('householdId', '==', householdId)),
       (snap) => {
@@ -1042,7 +1170,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const remindersPath = `families/${householdId}/reminders`;
+    const remindersPath = `${householdRoot}/${householdId}/reminders`;
     const unsubReminders = onSnapshot(
       query(collection(db, remindersPath), where('householdId', '==', householdId)),
       (snap) => {
@@ -1091,7 +1219,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const timetablesPath = `families/${householdId}/timetables`;
+    const timetablesPath = `${householdRoot}/${householdId}/timetables`;
     const unsubTimetables = onSnapshot(
       query(collection(db, timetablesPath), where('householdId', '==', householdId), limit(20)),
       (snap) => {
@@ -1143,7 +1271,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const workRotasPath = `families/${householdId}/workRotas`;
+    const workRotasPath = `${householdRoot}/${householdId}/workRotas`;
     const unsubWorkRotas = onSnapshot(
       query(collection(db, workRotasPath), where('householdId', '==', householdId), limit(20)),
       (snap) => {
@@ -1180,7 +1308,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       unsubTimetables();
       unsubWorkRotas();
     };
-  }, [authReady, userUid, householdId, showToast]);
+  }, [authReady, userUid, householdRoot, householdId, showToast]);
 
   const signInWithGoogle = useCallback(async () => {
     if (isNativePlatform()) {
@@ -1404,6 +1532,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await batch.commit();
+        setHouseholdRoot('families');
         setHouseholdId(newHouseholdId);
         showToast(`Created ${cleanName}`, 'success');
       } catch (error) {
@@ -1453,7 +1582,41 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!PATTERNS.INVITE_CODE.test(code)) {
         throw new Error('Enter a valid invite code (8–24 letters and numbers).');
       }
-      const invite = await lookupInvite(code);
+
+      const extractStepError = (error: unknown): { code: string; message: string } => {
+        const directCode =
+          typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code
+            ? String((error as { code?: unknown }).code)
+            : '';
+        let message = error instanceof Error ? error.message : String(error);
+        if (message.startsWith('{') && message.endsWith('}')) {
+          try {
+            const parsed = JSON.parse(message) as { error?: unknown };
+            if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+              message = parsed.error.trim();
+            }
+          } catch {
+            // keep original message
+          }
+        }
+        return {
+          code: directCode || 'unknown',
+          message,
+        };
+      };
+
+      let invite: { code: string; householdId: string; householdName: string } | null = null;
+      try {
+        invite = await lookupInvite(code);
+      } catch (error) {
+        const { code: errCode, message: errMsg } = extractStepError(error);
+        const stepErr = new Error(
+          `Step 0 (lookupInvite(${code})) failed | code: ${errCode} | message: ${errMsg}`
+        ) as Error & { code?: string };
+        stepErr.code = errCode;
+        throw stepErr;
+      }
+
       if (!invite || !invite.householdId) {
         throw new Error('Invite code not found. Double-check with your household owner.');
       }
@@ -1461,57 +1624,146 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const displayName = (user.displayName || 'Family Member').trim().slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Member';
       const now = serverTimestamp();
       const userRef = doc(db, 'users', user.uid);
-      const familyRef = doc(db, 'families', invite.householdId);
-      const accessRef = doc(db, 'families', invite.householdId, 'access', user.uid);
 
-      const [existingUserSnap, existingAccessSnap] = await Promise.all([
-        getDoc(userRef).catch(() => null),
-        getDoc(accessRef).catch(() => null),
-      ]);
+      const existingUserSnap = await getDoc(userRef).catch(() => null);
+
+      const readServerOrCacheDoc = async (
+        colRoot: HouseholdCollectionRoot,
+        hid: string
+      ) => {
+        const ref = doc(db, colRoot, hid);
+        try {
+          return await getDocFromServer(ref);
+        } catch (readErr) {
+          const { code: readCode, message: readMsg } = extractStepError(readErr);
+          if (readCode === 'unavailable' || readMsg.toLowerCase().includes('offline')) {
+            return await getDoc(ref).catch((cacheErr) => {
+              const { code: cCode, message: cMsg } = extractStepError(cacheErr);
+              throw new Error(
+                `Step 1 pre-check failed — getDoc(${colRoot}/${hid}) offline/failed | code: ${cCode} | message: ${cMsg}`
+              );
+            });
+          }
+          throw new Error(
+            `Step 1 pre-check failed — getDocFromServer(${colRoot}/${hid}) threw | code: ${readCode} | message: ${readMsg}`
+          );
+        }
+      };
+
+      let resolvedRoot: HouseholdCollectionRoot = 'families';
+      let resolvedHouseholdId = invite.householdId;
+      let existingFamilySnap = await readServerOrCacheDoc('families', invite.householdId);
+
+      if (!existingFamilySnap.exists()) {
+        const fallbackSnap = await getDocs(
+          query(collection(db, 'families'), where('inviteCode', '==', code), limit(1))
+        ).catch(() => null);
+        if (fallbackSnap && !fallbackSnap.empty) {
+          const matchedFam = fallbackSnap.docs[0];
+          resolvedRoot = 'families';
+          resolvedHouseholdId = matchedFam.id;
+          existingFamilySnap = matchedFam;
+        } else {
+          const legacyHouseholdSnap = await readServerOrCacheDoc('households', invite.householdId);
+          if (legacyHouseholdSnap.exists()) {
+            resolvedRoot = 'households';
+            resolvedHouseholdId = legacyHouseholdSnap.id;
+            existingFamilySnap = legacyHouseholdSnap;
+          } else {
+            throw new Error(
+              `Step 1 pre-check confirmed — neither families/${invite.householdId} nor households/${invite.householdId} exists on server (invite ${code} points to a deleted household; ask the household owner to copy or regenerate the current invite code in Family & Settings).`
+            );
+          }
+        }
+      }
+
+      const resolvedFamilyRef = doc(db, resolvedRoot, resolvedHouseholdId);
+      const resolvedAccessRef = doc(db, resolvedRoot, resolvedHouseholdId, 'access', user.uid);
+      const resolvedAccessSnap = await getDoc(resolvedAccessRef).catch(() => null);
+
+      const famData = existingFamilySnap.data() as Record<string, unknown>;
+      const existingMemberUids = Array.isArray(famData.memberUids) ? famData.memberUids : [];
+      const alreadyInMemberUids = existingMemberUids.includes(user.uid);
+      const isOwnerInDoc = famData.ownerUid === user.uid || famData.ownerId === user.uid;
 
       const normalizedJoinEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
-      const batch = writeBatch(db);
-      const familyJoinPatch: Record<string, unknown> = {
-        memberUids: arrayUnion(user.uid),
-        updatedAt: now,
-      };
-      if (normalizedJoinEmail) {
-        familyJoinPatch.memberEmails = arrayUnion(normalizedJoinEmail);
-      }
-      batch.update(familyRef, familyJoinPatch);
 
-      if (!existingAccessSnap || !existingAccessSnap.exists()) {
-        batch.set(accessRef, {
-          uid: user.uid,
-          householdId: invite.householdId,
-          displayName,
-          role: 'member',
-          joinedViaCode: code,
-          createdAt: now,
-        });
-      }
-
-      if (existingUserSnap && existingUserSnap.exists()) {
-        batch.update(userRef, {
-          householdId: invite.householdId,
-          updatedAt: now,
-        });
-      } else {
-        batch.set(userRef, {
-          userId: user.uid,
-          householdId: invite.householdId,
-          createdAt: now,
-          updatedAt: now,
-        });
+      // Step 2 first: setDoc({root}/{householdId}/access/{uid}) — verified directly via invite code proof or owner role
+      if (!resolvedAccessSnap || !resolvedAccessSnap.exists()) {
+        try {
+          await setDoc(resolvedAccessRef, {
+            uid: user.uid,
+            householdId: resolvedHouseholdId,
+            displayName,
+            role: isOwnerInDoc ? 'owner' : 'member',
+            joinedViaCode: code,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          const { code: errCode, message: errMsg } = extractStepError(error);
+          console.error('joinHousehold Step 2 (access) failed:', { path: `${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid}`, code: errCode, message: errMsg, error });
+          const stepErr = new Error(
+            `Step 2 (setDoc(${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid})) failed | code: ${errCode} | message: ${errMsg}`
+          ) as Error & { code?: string };
+          stepErr.code = errCode;
+          throw stepErr;
+        }
       }
 
+      // Step 1: updateDoc({root}/{householdId}) (adding memberUids now that access/{uid} also exists)
+      if (!alreadyInMemberUids) {
+        try {
+          await updateDoc(resolvedFamilyRef, {
+            memberUids: arrayUnion(user.uid),
+            updatedAt: now,
+          });
+        } catch (error) {
+          const { code: errCode, message: errMsg } = extractStepError(error);
+          const famDiag = `keys=[${Object.keys(famData).sort().join(',')}] memberUidsLen=${existingMemberUids.length} memberEmailsType=${Array.isArray(famData.memberEmails) ? `list(${famData.memberEmails.length})` : typeof famData.memberEmails}`;
+          console.error('joinHousehold Step 1 (memberUids) failed:', { path: `${resolvedRoot}/${resolvedHouseholdId}`, code: errCode, message: errMsg, famDiag, error });
+          const stepErr = new Error(
+            `Step 1 (updateDoc(${resolvedRoot}/${resolvedHouseholdId})) failed | code: ${errCode} | message: ${errMsg} | ${famDiag}`
+          ) as Error & { code?: string };
+          stepErr.code = errCode;
+          throw stepErr;
+        }
+      }
+
+      // Step 3: updateDoc/setDoc(users/{uid})
+      const step3Op = existingUserSnap && existingUserSnap.exists() ? 'updateDoc' : 'setDoc';
       try {
-        await batch.commit();
-        setHouseholdId(invite.householdId);
-        showToast(`Joined ${invite.householdName}`, 'success');
+        if (existingUserSnap && existingUserSnap.exists()) {
+          await updateDoc(userRef, {
+            householdId: resolvedHouseholdId,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(userRef, {
+            userId: user.uid,
+            householdId: resolvedHouseholdId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `families/${invite.householdId}/access/${user.uid}`);
+        const { code: errCode, message: errMsg } = extractStepError(error);
+        console.error('joinHousehold Step 3 failed:', { path: `users/${user.uid}`, op: step3Op, code: errCode, message: errMsg, error });
+        const stepErr = new Error(
+          `Step 3 (${step3Op}(users/${user.uid})) failed | code: ${errCode} | message: ${errMsg}`
+        ) as Error & { code?: string };
+        stepErr.code = errCode;
+        throw stepErr;
       }
+
+      if (normalizedJoinEmail) {
+        await updateDoc(resolvedFamilyRef, {
+          memberEmails: arrayUnion(normalizedJoinEmail),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      setHouseholdRoot(resolvedRoot);
+      setHouseholdId(resolvedHouseholdId);
+      showToast(`Joined ${invite.householdName}`, 'success');
     },
     [user, lookupInvite, showToast]
   );
@@ -1523,31 +1775,32 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const batch = writeBatch(db);
-    batch.update(doc(db, 'families', household.id), {
+    batch.update(doc(db, householdRoot, household.id), {
       memberUids: arrayRemove(user.uid),
       updatedAt: serverTimestamp(),
     });
-    batch.delete(doc(db, 'families', household.id, 'access', user.uid));
+    batch.delete(doc(db, householdRoot, household.id, 'access', user.uid));
     batch.update(doc(db, 'users', user.uid), {
       householdId: '',
       updatedAt: serverTimestamp(),
     });
     try {
       await batch.commit();
+      setHouseholdRoot('families');
       setHouseholdId('');
       showToast('Left household');
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `families/${household.id}/access/${user.uid}`);
+      handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/access/${user.uid}`);
     }
-  }, [user, household, showToast]);
+  }, [user, household, householdRoot, showToast]);
 
   const removeAccessMember = useCallback(
     async (memberUid: string) => {
       if (!user || !household || household.ownerId !== user.uid || memberUid === user.uid) return;
-      const path = `families/${household.id}/access/${memberUid}`;
+      const path = `${householdRoot}/${household.id}/access/${memberUid}`;
       const batch = writeBatch(db);
       batch.delete(doc(db, path));
-      batch.update(doc(db, 'families', household.id), {
+      batch.update(doc(db, householdRoot, household.id), {
         memberUids: arrayRemove(memberUid),
         updatedAt: serverTimestamp(),
       });
@@ -1558,7 +1811,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const linkAccessMemberProfile: FamilyContextValue['linkAccessMemberProfile'] = useCallback(
@@ -1597,11 +1850,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      const targetPath = `families/${household.id}/access/${memberUid}`;
+      const targetPath = `${householdRoot}/${household.id}/access/${memberUid}`;
       try {
         const batch = writeBatch(db);
         if (conflictingAccount && isHouseholdOwnerUser) {
-          batch.update(doc(db, `families/${household.id}/access/${conflictingAccount.uid}`), {
+          batch.update(doc(db, `${householdRoot}/${household.id}/access/${conflictingAccount.uid}`), {
             linkedProfileId: '',
           });
         }
@@ -1619,7 +1872,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, targetPath);
       }
     },
-    [user, household, accessMembers, profiles, showToast]
+    [user, household, householdRoot, accessMembers, profiles, showToast]
   );
 
   const rotateInviteCode = useCallback(async (): Promise<string> => {
@@ -1629,7 +1882,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     const newCode = generateInviteCode(10);
     const now = serverTimestamp();
     const batch = writeBatch(db);
-    batch.update(doc(db, 'families', household.id), {
+    batch.update(doc(db, householdRoot, household.id), {
       inviteCode: newCode,
       updatedAt: now,
     });
@@ -1648,9 +1901,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       showToast('Invite code regenerated', 'success');
       return newCode;
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `families/${household.id}`);
+      handleFirestoreError(error, OperationType.UPDATE, `${householdRoot}/${household.id}`);
     }
-  }, [user, household, showToast]);
+  }, [user, household, householdRoot, showToast]);
 
   const updateHouseholdSettings: FamilyContextValue['updateHouseholdSettings'] = useCallback(
     async (patch) => {
@@ -1670,7 +1923,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (patch.councilPostcode !== undefined) {
         updates.councilPostcode = patch.councilPostcode.trim().toUpperCase().slice(0, LIMITS.COUNCIL_POSTCODE_MAX);
       }
-      const path = `families/${household.id}`;
+      const path = `${householdRoot}/${household.id}`;
       try {
         await updateDoc(doc(db, path), updates);
         showToast('Household settings saved', 'success');
@@ -1678,7 +1931,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, showToast]
+    [household, householdRoot, showToast]
   );
 
   const computeUpdatedMemberEmails = useCallback(
@@ -1696,7 +1949,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (currentUserEmail) emailSet.add(currentUserEmail);
 
       try {
-        const famSnap = await getDoc(doc(db, 'families', fid));
+        const famSnap = await getDoc(doc(db, householdRoot, fid));
         const rawEmails = famSnap.data()?.memberEmails;
         if (Array.isArray(rawEmails)) {
           const cleanRemoved = (removedEmail || '').trim().toLowerCase();
@@ -1714,7 +1967,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       return Array.from(emailSet).slice(0, 30);
     },
-    [user?.email]
+    [user?.email, householdRoot]
   );
 
   const addProfile = useCallback(
@@ -1723,7 +1976,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const cleanName = input.name.trim().slice(0, LIMITS.PROFILE_NAME_MAX);
       if (!cleanName) throw new Error('Enter a name.');
       const pid = makeSafeId('mem');
-      const path = `families/${household.id}/profiles/${pid}`;
+      const path = `${householdRoot}/${household.id}/profiles/${pid}`;
       const initials = (input.initials?.trim() || deriveInitials(cleanName))
         .toUpperCase()
         .slice(0, LIMITS.PROFILE_INITIALS_MAX);
@@ -1751,13 +2004,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         createdAt: now,
         updatedAt: now,
       });
-      batch.update(doc(db, 'families', household.id), {
+      batch.update(doc(db, householdRoot, household.id), {
         memberEmails: nextMemberEmails,
         updatedAt: now,
       });
       if (birthDate) {
         const bdayId = linkedBirthdayEventId(pid);
-        batch.set(doc(db, `families/${household.id}/events/${bdayId}`), {
+        batch.set(doc(db, `${householdRoot}/${household.id}/events/${bdayId}`), {
           householdId: household.id,
           title: `${cleanName}'s Birthday`.slice(0, LIMITS.EVENT_TITLE_MAX),
           category: 'birthday',
@@ -1795,7 +2048,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         return undefined;
       }
     },
-    [user, household, profiles, computeUpdatedMemberEmails, showToast]
+    [user, household, householdRoot, profiles, computeUpdatedMemberEmails, showToast]
   );
 
   const updateProfile = useCallback(
@@ -1803,7 +2056,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!user || !household) return;
       const cleanName = input.name.trim().slice(0, LIMITS.PROFILE_NAME_MAX);
       if (!cleanName) throw new Error('Enter a name.');
-      const path = `families/${household.id}/profiles/${profileId}`;
+      const path = `${householdRoot}/${household.id}/profiles/${profileId}`;
       const initials = (input.initials?.trim() || deriveInitials(cleanName))
         .toUpperCase()
         .slice(0, LIMITS.PROFILE_INITIALS_MAX);
@@ -1818,7 +2071,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const nextProfilesList = profiles.map((p) => (p.id === profileId ? { ...p, email } : p));
       const now = serverTimestamp();
       const bdayId = linkedBirthdayEventId(profileId);
-      const bdayRef = doc(db, `families/${household.id}/events/${bdayId}`);
+      const bdayRef = doc(db, `${householdRoot}/${household.id}/events/${bdayId}`);
       try {
         const [existingBday, nextMemberEmails] = await Promise.all([
           getDoc(bdayRef),
@@ -1835,7 +2088,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           email,
           updatedAt: now,
         });
-        batch.update(doc(db, 'families', household.id), {
+        batch.update(doc(db, householdRoot, household.id), {
           memberEmails: nextMemberEmails,
           updatedAt: now,
         });
@@ -1892,14 +2145,14 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [user, household, profiles, computeUpdatedMemberEmails, showToast]
+    [user, household, householdRoot, profiles, computeUpdatedMemberEmails, showToast]
   );
 
   const deleteProfile = useCallback(
     async (profileId: string) => {
       if (!user || !household) return;
-      const path = `families/${household.id}/profiles/${profileId}`;
-      const bdayRef = doc(db, `families/${household.id}/events/${linkedBirthdayEventId(profileId)}`);
+      const path = `${householdRoot}/${household.id}/profiles/${profileId}`;
+      const bdayRef = doc(db, `${householdRoot}/${household.id}/events/${linkedBirthdayEventId(profileId)}`);
       const targetProfile = profiles.find((p) => p.id === profileId);
       const nextProfilesList = profiles.filter((p) => p.id !== profileId);
       try {
@@ -1909,7 +2162,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         ]);
         const batch = writeBatch(db);
         batch.delete(doc(db, path));
-        batch.update(doc(db, 'families', household.id), {
+        batch.update(doc(db, householdRoot, household.id), {
           memberEmails: nextMemberEmails,
           updatedAt: serverTimestamp(),
         });
@@ -1919,7 +2172,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         const canClearAny = household.ownerId === user.uid;
         for (const member of accessMembers) {
           if (member.linkedProfileId === profileId && (canClearAny || member.uid === user.uid)) {
-            batch.update(doc(db, `families/${household.id}/access/${member.uid}`), {
+            batch.update(doc(db, `${householdRoot}/${household.id}/access/${member.uid}`), {
               linkedProfileId: '',
             });
           }
@@ -1930,7 +2183,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, household, profiles, accessMembers, computeUpdatedMemberEmails, showToast]
+    [user, household, householdRoot, profiles, accessMembers, computeUpdatedMemberEmails, showToast]
   );
 
   const addEvent = useCallback(
@@ -1944,7 +2197,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Enter valid start and end dates.');
       }
       const eid = makeSafeId('evt');
-      const path = `families/${household.id}/events/${eid}`;
+      const path = `${householdRoot}/${household.id}/events/${eid}`;
       const now = serverTimestamp();
       const rec =
         input.category === 'birthday'
@@ -1985,7 +2238,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const updateEvent = useCallback(
@@ -2034,7 +2287,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           patch.sourceTag = cleanTag;
         }
       }
-      const path = `families/${household.id}/events/${eventId}`;
+      const path = `${householdRoot}/${household.id}/events/${eventId}`;
       try {
         await updateDoc(doc(db, path), patch);
         showToast(`Saved "${title}"`, 'success');
@@ -2042,7 +2295,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, user, events, showToast]
+    [household, householdRoot, user, events, showToast]
   );
 
   const toggleEventChecklistItem = useCallback(
@@ -2051,7 +2304,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const updated = sanitizeChecklist(
         event.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c))
       );
-      const path = `families/${household.id}/events/${event.id}`;
+      const path = `${householdRoot}/${household.id}/events/${event.id}`;
       try {
         await updateDoc(doc(db, path), {
           checklist: updated,
@@ -2061,13 +2314,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household]
+    [household, householdRoot]
   );
 
   const deleteEvent = useCallback(
     async (eventId: string) => {
       if (!household) return;
-      const path = `families/${household.id}/events/${eventId}`;
+      const path = `${householdRoot}/${household.id}/events/${eventId}`;
       try {
         await deleteDoc(doc(db, path));
         showToast('Event deleted');
@@ -2075,7 +2328,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [household, showToast]
+    [household, householdRoot, showToast]
   );
 
   const batchImportHolidays = useCallback(
@@ -2099,7 +2352,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           const batch = writeBatch(db);
           for (const it of chunk) {
             const eid = makeSafeId('hol');
-            batch.set(doc(db, 'families', household.id, 'events', eid), {
+            batch.set(doc(db, householdRoot, household.id, 'events', eid), {
               householdId: household.id,
               title: it.title,
               category: it.category,
@@ -2128,17 +2381,17 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         showToast(`Imported ${valid.length} ${valid.length === 1 ? 'date' : 'dates'} to your calendar`, 'success');
         return valid.length;
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `families/${household.id}/events`);
+        handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/events`);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const saveWorkRotaDefaults = useCallback(
     async (profileId: string, defaults: WorkShiftDefaults): Promise<void> => {
       if (!user || !household || !PATTERNS.ID.test(profileId)) return;
       const cleanDefaults = sanitizeWorkShiftDefaults(defaults);
-      const path = `families/${household.id}/workRotas/${profileId}`;
+      const path = `${householdRoot}/${household.id}/workRotas/${profileId}`;
       const existingCfg = workRotas.find((w) => w.id === profileId);
       const now = serverTimestamp();
       try {
@@ -2172,7 +2425,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [user, household, workRotas, showToast]
+    [user, household, householdRoot, workRotas, showToast]
   );
 
   const batchApplyWorkRota = useCallback(
@@ -2216,7 +2469,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             ? item.existingEvent
             : existingById.get(deterministicId) || null;
         const targetId = existingMatch ? existingMatch.id : deterministicId;
-        const refPath = `families/${household.id}/events/${targetId}`;
+        const refPath = `${householdRoot}/${household.id}/events/${targetId}`;
         const sourceTag = encodeWorkRotaSourceTag({
           code: item.code,
           rawLabel: item.rawLabel,
@@ -2298,12 +2551,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         overwrittenEvents.push({ ...rem.event });
         ops.push({
           kind: 'delete',
-          refPath: `families/${household.id}/events/${rem.event.id}`,
+          refPath: `${householdRoot}/${household.id}/events/${rem.event.id}`,
         });
       }
 
       const existingRotaCfg = workRotas.find((w) => w.id === params.profileId);
-      const rotaPath = `families/${household.id}/workRotas/${params.profileId}`;
+      const rotaPath = `${householdRoot}/${household.id}/workRotas/${params.profileId}`;
       const importedIso = new Date().toISOString().slice(0, 40);
       if (existingRotaCfg) {
         ops.push({
@@ -2374,11 +2627,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         );
         return { applied: selectedItems.length, removed: toRemove.length };
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `families/${household.id}/events`);
+        handleFirestoreError(error, OperationType.WRITE, `${householdRoot}/${household.id}/events`);
         throw error;
       }
     },
-    [user, household, events, workRotas, profiles, showToast]
+    [user, household, householdRoot, events, workRotas, profiles, showToast]
   );
 
   const undoLastWorkRotaImport = useCallback(async (): Promise<{
@@ -2398,12 +2651,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     for (const id of snap.createdEventIds) {
       if (!PATTERNS.ID.test(id)) continue;
-      ops.push({ kind: 'delete', refPath: `families/${household.id}/events/${id}` });
+      ops.push({ kind: 'delete', refPath: `${householdRoot}/${household.id}/events/${id}` });
     }
 
     for (const prev of snap.overwrittenEvents) {
       if (!PATTERNS.ID.test(prev.id)) continue;
-      const refPath = `families/${household.id}/events/${prev.id}`;
+      const refPath = `${householdRoot}/${household.id}/events/${prev.id}`;
       const existingSnap = await getDoc(doc(db, refPath)).catch(() => null);
       const mutableFields = {
         title: prev.title.slice(0, LIMITS.EVENT_TITLE_MAX),
@@ -2451,7 +2704,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     if (snap.previousRotaConfig && PATTERNS.ID.test(snap.profileId)) {
       ops.push({
         kind: 'update',
-        refPath: `families/${household.id}/workRotas/${snap.profileId}`,
+        refPath: `${householdRoot}/${household.id}/workRotas/${snap.profileId}`,
         data: {
           defaultShifts: sanitizeWorkShiftDefaults(snap.previousRotaConfig.defaultShifts),
           lastUpdatedStamp: (snap.previousRotaConfig.lastUpdatedStamp || '').slice(
@@ -2492,10 +2745,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
       return { deleted, restored };
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `families/${household.id}/events`);
+      handleFirestoreError(error, OperationType.WRITE, `${householdRoot}/${household.id}/events`);
       throw error;
     }
-  }, [user, household, lastWorkRotaUndoSnapshot, showToast]);
+  }, [user, household, householdRoot, lastWorkRotaUndoSnapshot, showToast]);
 
   const deleteLastWorkRotaImportBatch = useCallback(async (): Promise<number> => {
     if (!household) return 0;
@@ -2510,7 +2763,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         const batch = writeBatch(db);
         for (const id of chunk) {
           if (!PATTERNS.ID.test(id)) continue;
-          batch.delete(doc(db, `families/${household.id}/events/${id}`));
+          batch.delete(doc(db, `${householdRoot}/${household.id}/events/${id}`));
         }
         await batch.commit();
       }
@@ -2522,10 +2775,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
       return latest.eventIds.length;
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `families/${household.id}/events`);
+      handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/events`);
       throw error;
     }
-  }, [household, events, lastWorkRotaUndoSnapshot, showToast]);
+  }, [household, householdRoot, events, lastWorkRotaUndoSnapshot, showToast]);
 
   const bulkDeleteWorkEvents = useCallback(
     async (eventIds: string[]): Promise<number> => {
@@ -2540,7 +2793,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           const chunk = matches.slice(i, i + CHUNK_SIZE);
           const batch = writeBatch(db);
           for (const ev of chunk) {
-            batch.delete(doc(db, `families/${household.id}/events/${ev.id}`));
+            batch.delete(doc(db, `${householdRoot}/${household.id}/events/${ev.id}`));
           }
           await batch.commit();
         }
@@ -2549,11 +2802,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         );
         return matches.length;
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `families/${household.id}/events`);
+        handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/events`);
         throw error;
       }
     },
-    [household, events, showToast]
+    [household, householdRoot, events, showToast]
   );
 
   const bulkReassignWorkEvents = useCallback(
@@ -2611,7 +2864,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             continue;
           }
 
-          const refPath = `families/${household.id}/events/${newId}`;
+          const refPath = `${householdRoot}/${household.id}/events/${newId}`;
           const targetExists = existingById.has(newId);
           if (targetExists) {
             ops.push({
@@ -2677,14 +2930,14 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           if (ev.id !== newId) {
             ops.push({
               kind: 'delete',
-              refPath: `families/${household.id}/events/${ev.id}`,
+              refPath: `${householdRoot}/${household.id}/events/${ev.id}`,
             });
           }
           moved++;
         } else {
           ops.push({
             kind: 'update',
-            refPath: `families/${household.id}/events/${ev.id}`,
+            refPath: `${householdRoot}/${household.id}/events/${ev.id}`,
             data: {
               memberIds: [targetProfileId],
               updatedAt: now,
@@ -2724,11 +2977,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         );
         return { moved, skipped };
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `families/${household.id}/events`);
+        handleFirestoreError(error, OperationType.WRITE, `${householdRoot}/${household.id}/events`);
         throw error;
       }
     },
-    [user, household, profiles, events, showToast]
+    [user, household, householdRoot, profiles, events, showToast]
   );
 
   const clearWorkRotaForProfile = useCallback(
@@ -2739,10 +2992,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
       const hasConfig = workRotas.some((w) => w.id === profileId);
       const ops: string[] = rotaEvents.map(
-        (ev) => `families/${household.id}/events/${ev.id}`
+        (ev) => `${householdRoot}/${household.id}/events/${ev.id}`
       );
       if (hasConfig) {
-        ops.push(`families/${household.id}/workRotas/${profileId}`);
+        ops.push(`${householdRoot}/${household.id}/workRotas/${profileId}`);
       }
       if (ops.length === 0) return 0;
 
@@ -2763,11 +3016,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         );
         return rotaEvents.length;
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `families/${household.id}/events`);
+        handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/events`);
         throw error;
       }
     },
-    [household, events, workRotas, showToast]
+    [household, householdRoot, events, workRotas, showToast]
   );
 
   const addReminder = useCallback(
@@ -2782,7 +3035,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const dueDate = !rawDueDate && recRule !== 'none' ? todayISO : rawDueDate;
       const rec = sanitizeRecurrenceForFirestore(recRule, input.recurrenceConfig, dueDate || todayISO);
       const rid = makeSafeId('rem');
-      const path = `families/${household.id}/reminders/${rid}`;
+      const path = `${householdRoot}/${household.id}/reminders/${rid}`;
       const now = serverTimestamp();
       try {
         await setDoc(doc(db, path), {
@@ -2806,7 +3059,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const updateReminder = useCallback(
@@ -2827,7 +3080,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           : typeof input.recurrenceCompleted === 'number' && Number.isFinite(input.recurrenceCompleted)
             ? Math.max(0, Math.min(LIMITS.RECURRENCE_COMPLETED_MAX, Math.trunc(input.recurrenceCompleted)))
             : existing?.recurrenceCompleted ?? 0;
-      const path = `families/${household.id}/reminders/${reminderId}`;
+      const path = `${householdRoot}/${household.id}/reminders/${reminderId}`;
       try {
         await updateDoc(doc(db, path), {
           title,
@@ -2847,13 +3100,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, reminders, showToast]
+    [household, householdRoot, reminders, showToast]
   );
 
   const toggleReminderComplete = useCallback(
     async (reminder: ReminderNote) => {
       if (!household) return;
-      const path = `families/${household.id}/reminders/${reminder.id}`;
+      const path = `${householdRoot}/${household.id}/reminders/${reminder.id}`;
       try {
         const isRecurring = Boolean(reminder.recurrence && reminder.recurrence !== 'none');
         if (!reminder.completed && isRecurring) {
@@ -2892,13 +3145,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, profiles, events, publicBankHolidays, showToast]
+    [household, householdRoot, profiles, events, publicBankHolidays, showToast]
   );
 
   const toggleReminderPin = useCallback(
     async (reminder: ReminderNote) => {
       if (!household) return;
-      const path = `families/${household.id}/reminders/${reminder.id}`;
+      const path = `${householdRoot}/${household.id}/reminders/${reminder.id}`;
       try {
         await updateDoc(doc(db, path), {
           pinned: !reminder.pinned,
@@ -2908,13 +3161,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household]
+    [household, householdRoot]
   );
 
   const deleteReminder = useCallback(
     async (reminderId: string) => {
       if (!household) return;
-      const path = `families/${household.id}/reminders/${reminderId}`;
+      const path = `${householdRoot}/${household.id}/reminders/${reminderId}`;
       try {
         await deleteDoc(doc(db, path));
         showToast('Reminder deleted');
@@ -2922,7 +3175,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [household, showToast]
+    [household, householdRoot, showToast]
   );
 
   const mapLetterDoc = useCallback((id: string, data: Record<string, unknown>, hhId: string): AppointmentLetter => {
@@ -3000,7 +3253,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household) return;
       if (lettersLoaded && !force) return;
       setLettersLoading(true);
-      const path = `families/${household.id}/letters`;
+      const path = `${householdRoot}/${household.id}/letters`;
       try {
         const snap = await getDocs(
           query(collection(db, path), where('householdId', '==', household.id), limit(120))
@@ -3019,7 +3272,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         setLettersLoading(false);
       }
     },
-    [household, lettersLoaded, mapLetterDoc]
+    [household, householdRoot, lettersLoaded, mapLetterDoc]
   );
 
   const getLetterById = useCallback(
@@ -3027,7 +3280,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household || !letterId || !PATTERNS.ID.test(letterId)) return null;
       const cached = letterCacheRef.current.get(letterId);
       if (cached && cached.householdId === household.id) return cached;
-      const path = `families/${household.id}/letters/${letterId}`;
+      const path = `${householdRoot}/${household.id}/letters/${letterId}`;
       try {
         const snap = await getDoc(doc(db, path));
         if (!snap.exists()) return null;
@@ -3038,7 +3291,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.GET, path);
       }
     },
-    [household, mapLetterDoc]
+    [household, householdRoot, mapLetterDoc]
   );
 
   const saveEventWithLetter = useCallback(
@@ -3069,7 +3322,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'families', household.id, 'events', eid), {
+      batch.set(doc(db, householdRoot, household.id, 'events', eid), {
         householdId: household.id,
         title,
         category: eventInput.category,
@@ -3101,7 +3354,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         updatedAt: now,
       });
 
-      batch.set(doc(db, 'families', household.id, 'letters', lid), {
+      batch.set(doc(db, householdRoot, household.id, 'letters', lid), {
         ...letterCore,
         createdAt: now,
         updatedAt: now,
@@ -3115,10 +3368,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         showToast(`Saved "${title}" with scanned letter`, 'success');
         return { eventId: eid, letterId: lid };
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `families/${household.id}/letters/${lid}`);
+        handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const attachLetterToEvent = useCallback(
@@ -3130,7 +3383,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const letterCore = buildSanitizedLetterPayload(letterInput, household.id, eventId, user.uid);
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'families', household.id, 'letters', lid), {
+      batch.set(doc(db, householdRoot, household.id, 'letters', lid), {
         ...letterCore,
         createdAt: now,
         updatedAt: now,
@@ -3142,7 +3395,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (letterCore.referenceNumber) {
         eventPatch.referenceNumber = letterCore.referenceNumber;
       }
-      batch.update(doc(db, 'families', household.id, 'events', eventId), eventPatch);
+      batch.update(doc(db, householdRoot, household.id, 'events', eventId), eventPatch);
 
       try {
         await batch.commit();
@@ -3152,10 +3405,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         showToast('Attached scanned letter to appointment', 'success');
         return lid;
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `families/${household.id}/letters/${lid}`);
+        handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const saveLetterOnly = useCallback(
@@ -3164,7 +3417,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const lid = makeSafeId('ltr');
       const now = serverTimestamp();
       const letterCore = buildSanitizedLetterPayload(letterInput, household.id, '', user.uid);
-      const path = `families/${household.id}/letters/${lid}`;
+      const path = `${householdRoot}/${household.id}/letters/${lid}`;
       try {
         await setDoc(doc(db, path), {
           ...letterCore,
@@ -3180,7 +3433,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
-    [user, household, showToast]
+    [user, household, householdRoot, showToast]
   );
 
   const updateLetter = useCallback(
@@ -3218,7 +3471,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         updatedAt: serverTimestamp(),
       };
 
-      const path = `families/${household.id}/letters/${letterId}`;
+      const path = `${householdRoot}/${household.id}/letters/${letterId}`;
       try {
         await updateDoc(doc(db, path), updateFields);
         const updated: AppointmentLetter = {
@@ -3248,20 +3501,20 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [user, household, letters, showToast]
+    [user, household, householdRoot, letters, showToast]
   );
 
   const deleteLetter = useCallback(
     async (letterId: string, linkedEventId?: string) => {
       if (!household || !PATTERNS.ID.test(letterId)) return;
       const batch = writeBatch(db);
-      batch.delete(doc(db, 'families', household.id, 'letters', letterId));
+      batch.delete(doc(db, householdRoot, household.id, 'letters', letterId));
       const targetEventId =
         linkedEventId ||
         events.find((e) => e.letterId === letterId)?.id ||
         '';
       if (targetEventId && events.some((e) => e.id === targetEventId)) {
-        batch.update(doc(db, 'families', household.id, 'events', targetEventId), {
+        batch.update(doc(db, householdRoot, household.id, 'events', targetEventId), {
           letterId: '',
           updatedAt: serverTimestamp(),
         });
@@ -3272,10 +3525,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         setLetters((prev) => prev.filter((l) => l.id !== letterId));
         showToast('Scanned letter deleted');
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `families/${household.id}/letters/${letterId}`);
+        handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/letters/${letterId}`);
       }
     },
-    [household, events, showToast]
+    [household, householdRoot, events, showToast]
   );
 
   const buildSanitizedTimetableCore = useCallback(
@@ -3324,7 +3577,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const tid = makeSafeId('tt');
       const core = buildSanitizedTimetableCore(input);
       const now = serverTimestamp();
-      const path = `families/${household.id}/timetables/${tid}`;
+      const path = `${householdRoot}/${household.id}/timetables/${tid}`;
       try {
         await setDoc(doc(db, path), {
           householdId: household.id,
@@ -3340,7 +3593,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [user, household, buildSanitizedTimetableCore, showToast]
+    [user, household, householdRoot, buildSanitizedTimetableCore, showToast]
   );
 
   const buildShareSnapshotFields = useCallback(
@@ -3404,7 +3657,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     async (timetableId: string, input: TimetableDraftInput): Promise<void> => {
       if (!household || !PATTERNS.ID.test(timetableId)) return;
       const core = buildSanitizedTimetableCore(input);
-      const path = `families/${household.id}/timetables/${timetableId}`;
+      const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
         await updateDoc(doc(db, path), {
@@ -3430,7 +3683,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [household, timetables, buildSanitizedTimetableCore, buildShareSnapshotFields, showToast]
+    [household, householdRoot, timetables, buildSanitizedTimetableCore, buildShareSnapshotFields, showToast]
   );
 
   const calibrateTimetable = useCallback(
@@ -3450,7 +3703,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         : getMondayOfWeekISO(getTodayISO());
       const anchorWeek: TimetableWeekCode = patch.anchorWeek === 'B' ? 'B' : 'A';
       const skipHolidayWeeks = Boolean(patch.skipHolidayWeeks);
-      const path = `families/${household.id}/timetables/${timetableId}`;
+      const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
         await updateDoc(doc(db, path), {
@@ -3478,13 +3731,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [household, timetables, events, showToast]
+    [household, householdRoot, timetables, events, showToast]
   );
 
   const deleteTimetable = useCallback(
     async (timetableId: string, childName?: string): Promise<void> => {
       if (!household || !PATTERNS.ID.test(timetableId)) return;
-      const path = `families/${household.id}/timetables/${timetableId}`;
+      const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
         const batch = writeBatch(db);
@@ -3502,7 +3755,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [household, timetables, showToast]
+    [household, householdRoot, timetables, showToast]
   );
 
   const enableTimetableShare = useCallback(
@@ -3523,7 +3776,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const hideTeachers = opts?.hideTeachers ?? Boolean(existing.shareHideTeachers);
       const hideSchool = opts?.hideSchool ?? Boolean(existing.shareHideSchool);
       const now = serverTimestamp();
-      const ttRef = doc(db, `families/${household.id}/timetables/${timetableId}`);
+      const ttRef = doc(db, `${householdRoot}/${household.id}/timetables/${timetableId}`);
       const shareRef = doc(db, `timetableShares/${token}`);
       const snapshotFields = buildShareSnapshotFields(existing, { hideTeachers, hideSchool });
 
@@ -3552,7 +3805,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [user, household, timetables, buildShareSnapshotFields, showToast]
+    [user, household, householdRoot, timetables, buildShareSnapshotFields, showToast]
   );
 
   const rotateTimetableShare = useCallback(
@@ -3571,7 +3824,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const hideTeachers = Boolean(existing.shareHideTeachers);
       const hideSchool = Boolean(existing.shareHideSchool);
       const now = serverTimestamp();
-      const ttRef = doc(db, `families/${household.id}/timetables/${timetableId}`);
+      const ttRef = doc(db, `${householdRoot}/${household.id}/timetables/${timetableId}`);
       const newShareRef = doc(db, `timetableShares/${newToken}`);
       const snapshotFields = buildShareSnapshotFields(existing, { hideTeachers, hideSchool });
 
@@ -3610,7 +3863,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [user, household, timetables, buildShareSnapshotFields, showToast]
+    [user, household, householdRoot, timetables, buildShareSnapshotFields, showToast]
   );
 
   const updateTimetableShareOptions = useCallback(
@@ -3626,7 +3879,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           ? existing.shareToken
           : '';
       const now = serverTimestamp();
-      const ttRef = doc(db, `families/${household.id}/timetables/${timetableId}`);
+      const ttRef = doc(db, `${householdRoot}/${household.id}/timetables/${timetableId}`);
       try {
         const shareRef = token ? doc(db, `timetableShares/${token}`) : null;
         let shareExists = false;
@@ -3655,12 +3908,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(
           error,
           OperationType.UPDATE,
-          token ? `timetableShares/${token}` : `families/${household.id}/timetables/${timetableId}`
+          token ? `timetableShares/${token}` : `${householdRoot}/${household.id}/timetables/${timetableId}`
         );
         throw error;
       }
     },
-    [household, timetables, buildShareSnapshotFields, showToast]
+    [household, householdRoot, timetables, buildShareSnapshotFields, showToast]
   );
 
   const revokeTimetableShare = useCallback(
@@ -3672,7 +3925,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         existing.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)
           ? existing.shareToken
           : '';
-      const ttPath = `families/${household.id}/timetables/${timetableId}`;
+      const ttPath = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       try {
         const shareRef = oldToken ? doc(db, `timetableShares/${oldToken}`) : null;
         let shareExists = false;
@@ -3700,7 +3953,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [household, timetables, showToast]
+    [household, householdRoot, timetables, showToast]
   );
 
   const sendIngredientsToFamilyList = useCallback(
@@ -3723,7 +3976,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         'Food lesson';
       const cleanNote = (input.lessonSubject ? `School · ${input.lessonSubject}` : 'School').slice(0, LIMITS.FAMILY_LIST_NOTE_MAX);
 
-      const listColPath = `families/${household.id}/familyLists`;
+      let targetRoot: HouseholdCollectionRoot = householdRoot;
+      if (targetRoot !== 'families') {
+        const famDoc = await getDoc(doc(db, 'families', household.id)).catch(() => null);
+        if (famDoc?.exists()) targetRoot = 'families';
+      }
+      const listColPath = `${targetRoot}/${household.id}/familyLists`;
       try {
         const batch = writeBatch(db);
         const now = serverTimestamp();
@@ -3758,7 +4016,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [user, household]
+    [user, household, householdRoot]
   );
 
   const isOwner = Boolean(user && household && household.ownerId === user.uid);

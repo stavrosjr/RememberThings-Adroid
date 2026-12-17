@@ -114,10 +114,12 @@ service cloud.firestore {
         ('memberUids' in data && data.memberUids is list && request.auth.uid in data.memberUids) ||
         ('members' in data && data.members is list && (
           request.auth.uid in data.members ||
-          ('email' in request.auth.token && request.auth.token.email_verified == true && request.auth.token.email in data.members)
+          ('email' in request.auth.token && 'email_verified' in request.auth.token &&
+            request.auth.token.email_verified == true && request.auth.token.email in data.members)
         )) ||
         ('memberEmails' in data && data.memberEmails is list &&
-          'email' in request.auth.token && request.auth.token.email_verified == true &&
+          'email' in request.auth.token && 'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
           request.auth.token.email in data.memberEmails)
       );
     }
@@ -142,9 +144,10 @@ service cloud.firestore {
     }
 
     function isValidOptionalMemberEmails(data) {
-      return !('memberEmails' in data) || (
+      return !('memberEmails' in data) ||
+        data.memberEmails == null || (
         data.memberEmails is list &&
-        data.memberEmails.size() <= 30 &&
+        data.memberEmails.size() <= 50 &&
         (data.memberEmails.size() == 0 || data.memberEmails[0] is string)
       );
     }
@@ -152,17 +155,30 @@ service cloud.firestore {
     function isAddingSelfToFamilyMemberUids() {
       return ownerUidUnchanged() &&
         ownerIdUnchanged() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-        'memberUids' in request.resource.data &&
-        request.resource.data.memberUids is list &&
-        request.auth.uid in request.resource.data.memberUids &&
-        request.resource.data.memberUids.size() <= 30 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']) &&
         (
-          !('memberUids' in resource.data) ||
-          !(resource.data.memberUids is list) ||
+          !('memberUids' in request.resource.data.diff(resource.data).affectedKeys()) || (
+            'memberUids' in request.resource.data &&
+            request.resource.data.memberUids is list &&
+            request.auth.uid in request.resource.data.memberUids &&
+            request.resource.data.memberUids.size() <= 50 &&
+            (
+              !('memberUids' in resource.data) ||
+              !(resource.data.memberUids is list) ||
+              (
+                request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
+                request.resource.data.memberUids.size() <= resource.data.memberUids.size() + 1
+              )
+            )
+          )
+        ) &&
+        (
+          !('memberEmails' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          !('memberEmails' in resource.data) ||
+          !(resource.data.memberEmails is list) ||
           (
-            request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
-            request.resource.data.memberUids.size() <= resource.data.memberUids.size() + 1
+            request.resource.data.memberEmails.hasAll(resource.data.memberEmails) &&
+            request.resource.data.memberEmails.size() <= resource.data.memberEmails.size() + 1
           )
         );
     }
@@ -186,16 +202,109 @@ service cloud.firestore {
       );
     }
 
+    function hasMatchingInviteProof(data, familyId) {
+      return 'joinedViaCode' in data && isValidInviteCode(data.joinedViaCode) && (
+        (
+          exists(/databases/$(database)/documents/families/$(familyId)) &&
+          'inviteCode' in get(/databases/$(database)/documents/families/$(familyId)).data &&
+          get(/databases/$(database)/documents/families/$(familyId)).data.inviteCode == data.joinedViaCode
+        ) ||
+        (
+          exists(/databases/$(database)/documents/invites/$(data.joinedViaCode)) &&
+          'householdId' in get(/databases/$(database)/documents/invites/$(data.joinedViaCode)).data &&
+          get(/databases/$(database)/documents/invites/$(data.joinedViaCode)).data.householdId == familyId
+        )
+      );
+    }
+
+    function isLegacyFamilyMemberWithoutInviteCode(familyId) {
+      return exists(/databases/$(database)/documents/families/$(familyId)) &&
+        (!('inviteCode' in get(/databases/$(database)/documents/families/$(familyId)).data) ||
+          !isValidInviteCode(get(/databases/$(database)/documents/families/$(familyId)).data.inviteCode)) &&
+        isMemberInFamilyData(get(/databases/$(database)/documents/families/$(familyId)).data);
+    }
+
+    function isValidSelfAccessCreate(familyId, memberUid) {
+      return request.auth.uid == memberUid &&
+        'uid' in request.resource.data && request.resource.data.uid == memberUid &&
+        'householdId' in request.resource.data && request.resource.data.householdId == familyId &&
+        'role' in request.resource.data && request.resource.data.role in ['owner', 'member'] &&
+        'joinedViaCode' in request.resource.data && isValidInviteCode(request.resource.data.joinedViaCode) && (
+          (request.resource.data.role == 'owner' &&
+            existsAfter(/databases/$(database)/documents/families/$(familyId)) &&
+            isOwnerInFamilyData(getAfter(/databases/$(database)/documents/families/$(familyId)).data)) ||
+          (request.resource.data.role == 'member' && (
+            hasMatchingInviteProof(request.resource.data, familyId) ||
+            isLegacyFamilyMemberWithoutInviteCode(familyId) ||
+            (existsAfter(/databases/$(database)/documents/families/$(familyId)) &&
+              isMemberInFamilyData(getAfter(/databases/$(database)/documents/families/$(familyId)).data) &&
+              (!('inviteCode' in getAfter(/databases/$(database)/documents/families/$(familyId)).data) ||
+                !isValidInviteCode(getAfter(/databases/$(database)/documents/families/$(familyId)).data.inviteCode) ||
+                request.resource.data.joinedViaCode == getAfter(/databases/$(database)/documents/families/$(familyId)).data.inviteCode))
+          ))
+        );
+    }
+
     // Master Gate membership lookup for households/{householdId}
     function isHouseholdMember(householdId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid));
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/households/$(householdId)) &&
+          isMemberInFamilyData(get(/databases/$(database)/documents/households/$(householdId)).data)) ||
+        exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid))
+      );
     }
 
     function isHouseholdOwner(householdId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)).data.role == 'owner';
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/households/$(householdId)) &&
+          isOwnerInFamilyData(get(/databases/$(database)/documents/households/$(householdId)).data)) ||
+        (exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)) &&
+          'role' in get(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)).data &&
+          get(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)).data.role == 'owner')
+      );
+    }
+
+    function hasMatchingHouseholdInviteProof(data, householdId) {
+      return 'joinedViaCode' in data && isValidInviteCode(data.joinedViaCode) && (
+        (
+          exists(/databases/$(database)/documents/households/$(householdId)) &&
+          'inviteCode' in get(/databases/$(database)/documents/households/$(householdId)).data &&
+          get(/databases/$(database)/documents/households/$(householdId)).data.inviteCode == data.joinedViaCode
+        ) ||
+        (
+          exists(/databases/$(database)/documents/invites/$(data.joinedViaCode)) &&
+          'householdId' in get(/databases/$(database)/documents/invites/$(data.joinedViaCode)).data &&
+          get(/databases/$(database)/documents/invites/$(data.joinedViaCode)).data.householdId == householdId
+        )
+      );
+    }
+
+    function isLegacyHouseholdMemberWithoutInviteCode(householdId) {
+      return exists(/databases/$(database)/documents/households/$(householdId)) &&
+        (!('inviteCode' in get(/databases/$(database)/documents/households/$(householdId)).data) ||
+          !isValidInviteCode(get(/databases/$(database)/documents/households/$(householdId)).data.inviteCode)) &&
+        isMemberInFamilyData(get(/databases/$(database)/documents/households/$(householdId)).data);
+    }
+
+    function isValidSelfHouseholdAccessCreate(householdId, memberUid) {
+      return request.auth.uid == memberUid &&
+        'uid' in request.resource.data && request.resource.data.uid == memberUid &&
+        'householdId' in request.resource.data && request.resource.data.householdId == householdId &&
+        'role' in request.resource.data && request.resource.data.role in ['owner', 'member'] &&
+        'joinedViaCode' in request.resource.data && isValidInviteCode(request.resource.data.joinedViaCode) && (
+          (request.resource.data.role == 'owner' &&
+            existsAfter(/databases/$(database)/documents/households/$(householdId)) &&
+            isOwnerInFamilyData(getAfter(/databases/$(database)/documents/households/$(householdId)).data)) ||
+          (request.resource.data.role == 'member' && (
+            hasMatchingHouseholdInviteProof(request.resource.data, householdId) ||
+            isLegacyHouseholdMemberWithoutInviteCode(householdId) ||
+            (existsAfter(/databases/$(database)/documents/households/$(householdId)) &&
+              isMemberInFamilyData(getAfter(/databases/$(database)/documents/households/$(householdId)).data) &&
+              (!('inviteCode' in getAfter(/databases/$(database)/documents/households/$(householdId)).data) ||
+                !isValidInviteCode(getAfter(/databases/$(database)/documents/households/$(householdId)).data.inviteCode) ||
+                request.resource.data.joinedViaCode == getAfter(/databases/$(database)/documents/households/$(householdId)).data.inviteCode))
+          ))
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -281,7 +390,10 @@ service cloud.firestore {
     match /families/{familyId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && isValidId(familyId) && isOwnerInFamilyData(request.resource.data) && isValidOptionalMemberEmails(request.resource.data);
-      allow update: if isSignedIn() && isValidId(familyId) && isValidOptionalMemberEmails(request.resource.data) && (
+      allow update: if isSignedIn() && isValidId(familyId) && (
+        !('memberEmails' in request.resource.data.diff(resource.data).affectedKeys()) ||
+        isValidOptionalMemberEmails(request.resource.data)
+      ) && (
         (
           (isMemberInFamilyData(resource.data) || exists(/databases/$(database)/documents/families/$(familyId)/access/$(request.auth.uid))) &&
           ownerUidUnchanged() &&
@@ -298,8 +410,7 @@ service cloud.firestore {
         );
         allow list: if isSignedIn() && isValidId(familyId) && isFamilyMember(familyId);
         allow create: if isSignedIn() && isValidId(familyId) && isValidId(memberUid) && (
-          (request.auth.uid == memberUid &&
-            isMemberInFamilyData(getAfter(/databases/$(database)/documents/families/$(familyId)).data)) ||
+          isValidSelfAccessCreate(familyId, memberUid) ||
           isFamilyOwner(familyId)
         );
         allow update: if isSignedIn() && isValidId(familyId) && isValidId(memberUid) && isFamilyMember(familyId);
@@ -327,11 +438,39 @@ service cloud.firestore {
     // /households/{householdId} — Secondary Family Workspace (Backwards Compatibility)
     // -------------------------------------------------------------------------
     match /households/{householdId} {
-      allow get, list: if isSignedIn() && isValidId(householdId) && isHouseholdMember(householdId);
-      allow create, update, delete: if isSignedIn() && isValidId(householdId);
+      allow get: if isSignedIn() && isValidId(householdId);
+      allow list: if isSignedIn() && isMemberInFamilyData(resource.data);
+      allow create: if isSignedIn() && isValidId(householdId) && isOwnerInFamilyData(request.resource.data) && isValidOptionalMemberEmails(request.resource.data);
+      allow update: if isSignedIn() && isValidId(householdId) && (
+        !('memberEmails' in request.resource.data.diff(resource.data).affectedKeys()) ||
+        isValidOptionalMemberEmails(request.resource.data)
+      ) && (
+        (
+          (isMemberInFamilyData(resource.data) || exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid))) &&
+          ownerUidUnchanged() &&
+          ownerIdUnchanged()
+        ) ||
+        isAddingSelfToFamilyMemberUids()
+      );
+      allow delete: if isSignedIn() && isValidId(householdId) && isOwnerInFamilyData(resource.data);
+
+      match /access/{memberUid} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(memberUid) && (
+          request.auth.uid == memberUid || isHouseholdMember(householdId)
+        );
+        allow list: if isSignedIn() && isValidId(householdId) && isHouseholdMember(householdId);
+        allow create: if isSignedIn() && isValidId(householdId) && isValidId(memberUid) && (
+          isValidSelfHouseholdAccessCreate(householdId, memberUid) ||
+          isHouseholdOwner(householdId)
+        );
+        allow update: if isSignedIn() && isValidId(householdId) && isValidId(memberUid) && isHouseholdMember(householdId);
+        allow delete: if isSignedIn() && isValidId(householdId) && isValidId(memberUid) && (
+          request.auth.uid == memberUid || isHouseholdOwner(householdId)
+        );
+      }
 
       match /{subcollection}/{docId} {
-        allow read, write: if isSignedIn() && isValidId(householdId) && isHouseholdMember(householdId);
+        allow read, write: if isSignedIn() && isValidId(householdId) && subcollection != 'access' && isHouseholdMember(householdId);
       }
     }
 
