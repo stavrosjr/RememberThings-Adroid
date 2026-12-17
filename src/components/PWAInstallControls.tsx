@@ -52,14 +52,14 @@ function IOSInstallGuideModal({ open, onClose }: IOSInstallGuideModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-[2px] p-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ios-install-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-xl space-y-4"
+        className="w-full max-w-sm max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] overflow-y-auto bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl p-6 pb-[max(1.5rem,var(--safe-bottom))] shadow-xl space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -300,7 +300,7 @@ export function PWAInstallSettingsSection() {
  * manages local event/reminder notifications, lead times, quiet hours, and offline cache sync.
  */
 export function DeviceNotificationsSection() {
-  const { household, events, reminders, letters, showToast } = useFamily();
+  const { household, events, reminders, letters, timetables, showToast } = useFamily();
   const isOnline = useOnlineStatus();
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => getNotificationPrefs());
   const [permission, setPermission] = useState<
@@ -311,6 +311,7 @@ export function DeviceNotificationsSection() {
   );
   const [syncing, setSyncing] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
+  const [sendingBriefingTest, setSendingBriefingTest] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => getLastSyncTimestamp());
   const [queuedItems, setQueuedItems] = useState(() => getOfflineQueue());
 
@@ -331,7 +332,9 @@ export function DeviceNotificationsSection() {
       setPermission(latestPerm);
       if (!granted) {
         showToast(
-          'Allow notification permission in Android Settings to receive event reminders.',
+          isNativePlatform()
+            ? 'Allow notification permission in Android Settings to receive event reminders.'
+            : 'Allow notification permission in your browser to receive event reminders.',
           'error'
         );
         return;
@@ -343,6 +346,7 @@ export function DeviceNotificationsSection() {
       events,
       reminders,
       letters,
+      timetables,
       prefs: next,
     });
     setScheduledCount(count);
@@ -356,6 +360,7 @@ export function DeviceNotificationsSection() {
         events,
         reminders,
         letters,
+        timetables,
         prefs,
       });
       setScheduledCount(count);
@@ -368,21 +373,31 @@ export function DeviceNotificationsSection() {
     }
   };
 
-  const handleSendTest = async () => {
-    setSendingTest(true);
+  const handleSendTest = async (mode: 'alert' | 'briefing' = 'alert') => {
+    if (mode === 'briefing') {
+      setSendingBriefingTest(true);
+    } else {
+      setSendingTest(true);
+    }
     try {
-      const sent = await sendTestLocalNotification();
+      const sent = await sendTestLocalNotification(mode);
       const latestPerm = await getNotificationPermissionStatus();
       setPermission(latestPerm);
       if (sent) {
-        showToast('Test reminder scheduled for 3 seconds from now.', 'success');
+        showToast(
+          mode === 'briefing'
+            ? 'Daily schedule briefing preview delivered to notification shade.'
+            : 'Test reminder alert scheduled for 3 seconds from now.',
+          'success'
+        );
       } else {
-        showToast('Notification permission is required to send a test alert.', 'error');
+        showToast('Notification permission is required to send a test notification.', 'error');
       }
     } catch {
-      showToast('Could not schedule a test notification on this device.', 'error');
+      showToast('Could not schedule a notification on this device.', 'error');
     } finally {
       setSendingTest(false);
+      setSendingBriefingTest(false);
     }
   };
 
@@ -401,7 +416,7 @@ export function DeviceNotificationsSection() {
               Notifications &amp; device sync
             </h2>
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              On-device Android reminders work even when signal drops, plus local offline caching.
+              Ongoing daily schedule briefings, timed appointment alerts, and offline caching.
             </p>
           </div>
         </div>
@@ -417,18 +432,33 @@ export function DeviceNotificationsSection() {
               : 'bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:text-brand-950 text-white'
           }`}
         >
-          {prefs.enabled ? 'Reminders active' : 'Enable reminders'}
+          {prefs.enabled ? 'Notifications active' : 'Enable notifications'}
         </button>
       </div>
 
-      {permission === 'denied' && isNativePlatform() && (
+      {permission === 'denied' && (
         <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3.5 py-2.5">
-          Notification permission is currently blocked in Android Settings. Enable Notifications for
-          RememberThings in your phone settings, then tap &ldquo;Enable reminders&rdquo;.
+          Notification permission is currently blocked in {isNativePlatform() ? 'Android Settings' : 'your browser settings'}. Enable Notifications for
+          RememberThings, then tap &ldquo;Enable notifications&rdquo;.
         </p>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+        <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] cursor-pointer text-xs sm:text-sm text-stone-800 dark:text-stone-200 sm:col-span-2">
+          <input
+            type="checkbox"
+            checked={prefs.persistentDailyEnabled}
+            onChange={(e) => void applyPrefsUpdate({ persistentDailyEnabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-brand-700"
+          />
+          <div>
+            <span className="font-medium">Persistent daily schedule briefing</span>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              Stays pinned in your notification shade with today&apos;s events, school lessons, and tasks.
+            </p>
+          </div>
+        </label>
+
         <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] cursor-pointer text-xs sm:text-sm text-stone-800 dark:text-stone-200">
           <input
             type="checkbox"
@@ -484,7 +514,7 @@ export function DeviceNotificationsSection() {
           <p>
             {prefs.enabled
               ? `${scheduledCount} reminder${scheduledCount === 1 ? '' : 's'} queued for the next 14 days`
-              : 'Device reminders paused'}
+              : 'Notifications paused'}
             {' · '}
             {isOnline ? 'Online' : 'Offline'}
             {cachedHolidaysCount > 0 ? ` · ${cachedHolidaysCount} bank holidays cached` : ''}
@@ -504,12 +534,22 @@ export function DeviceNotificationsSection() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={sendingTest}
-            onClick={() => void handleSendTest()}
+            disabled={sendingBriefingTest}
+            onClick={() => void handleSendTest('briefing')}
             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
           >
             <Bell className="w-3.5 h-3.5" />
-            {sendingTest ? 'Scheduling…' : 'Send test notification'}
+            {sendingBriefingTest ? 'Previewing…' : 'Preview daily briefing'}
+          </button>
+
+          <button
+            type="button"
+            disabled={sendingTest}
+            onClick={() => void handleSendTest('alert')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {sendingTest ? 'Scheduling…' : 'Send test alert'}
           </button>
 
           <button
@@ -544,7 +584,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-4 sm:left-6 z-40 inline-flex items-center gap-2 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-950 px-3.5 py-2 text-xs font-medium shadow-lg no-print"
+      className="fixed bottom-[calc(4.75rem+var(--safe-bottom))] md:bottom-[calc(1.25rem+var(--safe-bottom))] left-4 sm:left-6 max-w-[calc(100vw-2rem)] z-40 inline-flex items-center gap-2 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-950 px-3.5 py-2 text-xs font-medium shadow-lg no-print"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-400 dark:text-amber-700" aria-hidden="true" />
       <span>

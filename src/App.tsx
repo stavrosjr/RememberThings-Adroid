@@ -102,7 +102,7 @@ function ToastTray() {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 right-4 sm:right-6 z-50 flex flex-col gap-2 max-w-sm no-print"
+      className="fixed bottom-[calc(4.75rem+var(--safe-bottom))] md:bottom-[calc(1.25rem+var(--safe-bottom))] right-4 sm:right-6 z-50 flex flex-col gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm no-print"
     >
       {toasts.map((t) => (
         <div
@@ -683,7 +683,7 @@ function WorkspaceShell() {
             onSetMobileMoreOpen={handleSetMobileMoreOpen}
           />
 
-          <main className="flex-1 w-full max-w-[1400px] mx-auto px-safe pt-3.5 sm:pt-5 pb-24 md:pb-10">
+          <main className="flex-1 w-full max-w-[1400px] mx-auto px-safe pt-3.5 sm:pt-5 pb-[calc(5.25rem+var(--safe-bottom))] md:pb-[calc(2.5rem+var(--safe-bottom))]">
             <PWAInstallBanner />
             {dataLoading ? (
               <div className="space-y-3.5 sm:space-y-4 py-2 sm:py-4">

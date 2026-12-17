@@ -420,7 +420,7 @@ export function GoogleCalendarModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="gcal-modal-title"
@@ -433,7 +433,7 @@ export function GoogleCalendarModal({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-2xl max-h-[88dvh] pb-safe bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative z-10 w-full max-w-2xl max-h-[calc(88dvh-var(--safe-top)-var(--safe-bottom))] bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -832,7 +832,7 @@ export function GoogleCalendarModal({
       {/* Explicit custom confirmation modal for every mutating/destructive Google Calendar API call */}
       {pendingAction && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="gcal-confirm-title"
@@ -844,7 +844,7 @@ export function GoogleCalendarModal({
             }}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-md bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-2xl p-6 space-y-4">
+          <div className="relative z-10 w-full max-w-md max-h-[calc(88dvh-var(--safe-top)-var(--safe-bottom))] overflow-y-auto bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-2xl p-6 space-y-4">
             {pendingAction.kind === 'push' ? (
               <>
                 <div className="space-y-1.5">

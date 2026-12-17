@@ -2605,7 +2605,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] pt-[var(--safe-top)] sm:p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget && !shareBusy) setShareOpen(false);
             }}
@@ -2614,7 +2614,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
               role="dialog"
               aria-modal="true"
               aria-label={`Share ${childName}'s timetable`}
-              className="w-full sm:max-w-lg bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[90dvh] flex flex-col"
+              className="w-full sm:max-w-lg bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden max-h-[calc(92dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] flex flex-col"
             >
               <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2911,7 +2911,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                 </div>
               </div>
 
-              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/80 dark:bg-[#111A2B]/80 flex justify-end pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/80 dark:bg-[#111A2B]/80 flex justify-end pb-[max(0.75rem,var(--safe-bottom))] shrink-0">
                 <button
                   type="button"
                   onClick={() => setShareOpen(false)}
@@ -2944,7 +2944,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] pt-[var(--safe-top)] sm:p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget && !savingLesson) setLessonEditor(null);
             }}
@@ -2954,9 +2954,9 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
               role="dialog"
               aria-modal="true"
               aria-label={lessonEditor.isNew ? 'Add lesson' : 'Edit lesson'}
-              className="w-full sm:max-w-md bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden"
+              className="w-full sm:max-w-md max-h-[calc(92dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] flex flex-col bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden"
             >
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <ChildAvatar profile={childProfile} size="xs" />
                   <h3 className="font-display text-sm font-bold text-stone-900 dark:text-stone-50 truncate">
@@ -2973,7 +2973,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                 </button>
               </div>
 
-              <div className="p-4 sm:p-5 space-y-3">
+              <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
                 <div
                   className={`grid gap-2.5 ${
                     targetTt.rotation === 'two_week' ? 'grid-cols-2' : 'grid-cols-1'
@@ -3445,7 +3445,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                 })()}
               </div>
 
-              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/80 dark:bg-[#111A2B]/80 flex items-center justify-between gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/80 dark:bg-[#111A2B]/80 flex items-center justify-between gap-2 pb-[max(0.75rem,var(--safe-bottom))] shrink-0">
                 {!lessonEditor.isNew ? (
                   <button
                     type="button"
@@ -3505,7 +3505,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs pt-[var(--safe-top)] p-0 sm:p-4 animate-in fade-in"
             onClick={(e) => {
               if (e.target === e.currentTarget && !importSheet.isSubmitting) setImportSheet(null);
             }}
@@ -3514,7 +3514,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
               role="dialog"
               aria-modal="true"
               aria-label="Import ingredients to shopping list"
-              className="w-full sm:max-w-lg bg-[#FDFBF7] dark:bg-[#0D1422] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
+              className="w-full sm:max-w-lg bg-[#FDFBF7] dark:bg-[#0D1422] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[calc(94dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] overflow-hidden"
             >
               {/* Header */}
               <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE6D6] dark:border-[#223250] bg-white dark:bg-[#111A2B] flex items-center justify-between gap-3">
@@ -3825,7 +3825,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
               </div>
 
               {/* Footer */}
-              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 flex items-center justify-between gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 flex items-center justify-between gap-2 pb-[max(0.75rem,var(--safe-bottom))] shrink-0">
                 <button
                   type="button"
                   disabled={importSheet.isSubmitting}

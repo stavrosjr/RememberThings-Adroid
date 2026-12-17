@@ -971,12 +971,12 @@ export function WorkRotaImportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-stone-950/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[var(--safe-top)] sm:p-4 bg-stone-950/55 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="work-rota-modal-title"
     >
-      <div className="w-full sm:max-w-3xl bg-white dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
+      <div className="w-full sm:max-w-3xl bg-white dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[calc(94dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-3 shrink-0 bg-[#FDFBF5] dark:bg-[#111A2B]">
           <div className="flex items-center gap-3 min-w-0">
@@ -1675,7 +1675,7 @@ export function WorkRotaImportModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-6 py-3.5 border-t border-[#ECE6D6] dark:border-[#223250] bg-[#FDFBF5] dark:bg-[#111A2B] flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 pt-3.5 pb-[max(0.875rem,var(--safe-bottom))] border-t border-[#ECE6D6] dark:border-[#223250] bg-[#FDFBF5] dark:bg-[#111A2B] flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={onClose}

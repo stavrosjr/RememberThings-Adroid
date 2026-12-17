@@ -173,14 +173,14 @@ export function TopNav({
               closeBeforeNavigate();
               onSelectView('planner');
             }}
-            className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 min-w-0 group"
+            className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink min-w-0 group"
           >
             <img
               src="/assets/rememberthings_icon.jpg"
               alt="Remember Things"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-xs ring-1 ring-brand-900/10 dark:ring-gold-400/25 group-hover:scale-105 transition-transform"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-xs ring-1 ring-brand-900/10 dark:ring-gold-400/25 group-hover:scale-105 transition-transform shrink-0"
             />
-            <span className="font-display text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-0.5 sm:gap-1">
+            <span className="font-display text-[15px] sm:text-lg font-extrabold tracking-tight flex items-center gap-0.5 sm:gap-1 truncate">
               <span className="text-brand-700 dark:text-gold-400">Remember</span>
               <span className="text-brand-900 dark:text-white">Things</span>
             </span>
@@ -194,7 +194,7 @@ export function TopNav({
           {/* Desktop 1-row navigation links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-0.5 lg:gap-1.5 min-w-0"
+            className="hidden md:flex items-center gap-0.5 lg:gap-1.5 min-w-0 overflow-x-auto scrollbar-none"
           >
             {DESKTOP_NAV.map((item) => {
               const active =
@@ -623,7 +623,7 @@ export function TopNav({
             onClick={() => setMobileMoreOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full bg-[#FDFBF5] dark:bg-[#111A2B] border-t border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl px-4 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3.5 shadow-2xl max-h-[85dvh] overflow-y-auto">
+          <div className="relative z-10 w-full bg-[#FDFBF5] dark:bg-[#111A2B] border-t border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl px-4 pt-2.5 pb-[max(1.25rem,var(--safe-bottom))] space-y-3.5 shadow-2xl max-h-[calc(90dvh-var(--safe-top))] overflow-y-auto">
             {/* Drag handle affordance */}
             <div className="flex justify-center">
               <span className="w-10 h-1 rounded-full bg-stone-300 dark:bg-[#33486E]" />

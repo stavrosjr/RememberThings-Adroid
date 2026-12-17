@@ -665,24 +665,24 @@ export function CalendarHomeView({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center justify-between sm:justify-start gap-2">
           {displayMode === 'month' && (
-            <div className="flex items-center justify-between sm:justify-start gap-1 w-full sm:w-auto">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 w-full sm:w-auto">
+              <div className="flex items-center gap-1 min-w-0">
                 <button
                   type="button"
                   onClick={() => stepMonth(-1)}
                   aria-label="Previous month"
-                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <h1 className="font-display text-base sm:text-xl font-bold text-stone-900 dark:text-stone-50 min-w-[138px] sm:min-w-[185px] text-center px-1">
+                <h1 className="font-display text-base sm:text-xl font-bold text-stone-900 dark:text-stone-50 min-w-[126px] sm:min-w-[185px] text-center px-1 truncate">
                   {getMonthLabel(viewYear, viewMonth)}
                 </h1>
                 <button
                   type="button"
                   onClick={() => stepMonth(1)}
                   aria-label="Next month"
-                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors shrink-0"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -690,7 +690,7 @@ export function CalendarHomeView({
               <button
                 type="button"
                 onClick={jumpToToday}
-                className="sm:ml-1 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[38px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
+                className="sm:ml-1 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[38px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap shrink-0"
               >
                 Today
               </button>
@@ -698,24 +698,24 @@ export function CalendarHomeView({
           )}
 
           {displayMode === 'week' && (
-            <div className="flex items-center justify-between sm:justify-start gap-1 w-full sm:w-auto">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 w-full sm:w-auto">
+              <div className="flex items-center gap-1 min-w-0">
                 <button
                   type="button"
                   onClick={() => stepWeek(-1)}
                   aria-label="Previous week"
-                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <h1 className="font-display text-sm sm:text-lg font-bold text-stone-900 dark:text-stone-50 min-w-[140px] sm:min-w-[165px] text-center px-1 tabular-nums">
+                <h1 className="font-display text-sm sm:text-lg font-bold text-stone-900 dark:text-stone-50 min-w-[126px] sm:min-w-[165px] text-center px-1 tabular-nums truncate">
                   {formatDateRange(weekStartISO, addDaysISO(weekStartISO, 6))}
                 </h1>
                 <button
                   type="button"
                   onClick={() => stepWeek(1)}
                   aria-label="Next week"
-                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors"
+                  className="p-1.5 sm:p-2 min-w-[36px] min-h-[36px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center text-stone-600 dark:text-stone-300 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors shrink-0"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -723,7 +723,7 @@ export function CalendarHomeView({
               <button
                 type="button"
                 onClick={jumpToToday}
-                className="sm:ml-1 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[38px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
+                className="sm:ml-1 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[38px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap shrink-0"
               >
                 This week
               </button>
@@ -762,7 +762,7 @@ export function CalendarHomeView({
         </div>
 
         {/* Row 2 on mobile / Right actions on desktop */}
-        <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
           <div className="inline-flex sm:hidden p-0.5 bg-[#ECE6D6] dark:bg-[#1C2A45] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl text-[11px] shrink-0">
             {(
               [
@@ -786,7 +786,7 @@ export function CalendarHomeView({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             {hasImmediateProfiles && (
               <HouseholdFilterDropdown
                 profiles={profiles}

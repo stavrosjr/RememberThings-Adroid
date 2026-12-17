@@ -225,7 +225,7 @@ export function QuickReminderModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 no-print"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[var(--safe-top)] sm:p-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-reminder-title"
@@ -236,7 +236,7 @@ export function QuickReminderModal({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full sm:max-w-lg max-h-[92dvh] bg-white dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden pb-safe">
+      <div className="relative z-10 w-full sm:max-w-lg max-h-[calc(94dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] bg-white dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden pb-safe">
         {/* Mobile drag handle affordance */}
         <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center shrink-0">
           <span className="w-10 h-1 rounded-full bg-stone-300 dark:bg-[#33486E]" />

@@ -1123,8 +1123,8 @@ export function LetterScannerModal({
       <div
         className={`relative z-10 w-full bg-white dark:bg-[#152036] sm:border border-[#E6DFCC] dark:border-[#283A5C] sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl ${
           stage === 'camera'
-            ? 'h-[100dvh] sm:h-[90dvh] sm:max-h-[900px] sm:max-w-5xl'
-            : 'h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl pb-safe'
+            ? 'h-dvh pt-safe sm:pt-0 sm:h-[90dvh] sm:max-h-[900px] sm:max-w-5xl'
+            : 'h-dvh pt-safe pb-safe sm:pt-0 sm:pb-0 sm:h-auto sm:max-h-[calc(92dvh-var(--safe-top))] sm:max-w-5xl'
         }`}
       >
         {/* Header */}
@@ -1464,7 +1464,7 @@ export function LetterScannerModal({
                 </div>
 
                 {/* Pinned bottom action bar (becomes a slim right rail in short landscape) */}
-                <div className="cam-landscape-controls shrink-0 bg-[#111A2B] border-t border-white/10 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3">
+                <div className="cam-landscape-controls shrink-0 bg-[#111A2B] border-t border-white/10 px-4 py-3 pb-[max(0.75rem,var(--safe-bottom))] flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => {

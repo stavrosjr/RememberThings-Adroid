@@ -987,7 +987,7 @@ export function TimetableImportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs pt-[var(--safe-top)] sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !scanning && !saving) onClose();
       }}
@@ -996,7 +996,7 @@ export function TimetableImportModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="tt-import-title"
-        className="w-full sm:max-w-3xl max-h-[92dvh] pb-safe bg-[#FDFBF5] dark:bg-[#0D1422] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:max-w-3xl max-h-[calc(94dvh-var(--safe-top))] sm:max-h-[calc(90dvh-var(--safe-top)-var(--safe-bottom))] bg-[#FDFBF5] dark:bg-[#0D1422] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Drag handle on mobile */}
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
@@ -1892,7 +1892,7 @@ export function TimetableImportModal({
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-[#E6DFCC] dark:border-[#223250] bg-white dark:bg-[#152036] flex flex-wrap items-center justify-between gap-2 pb-safe shrink-0">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 pb-[max(0.75rem,var(--safe-bottom))] border-t border-[#E6DFCC] dark:border-[#223250] bg-white dark:bg-[#152036] flex flex-wrap items-center justify-between gap-2 shrink-0">
           {step === 'setup' ? (
             <>
               <div className="flex flex-wrap items-center gap-3">

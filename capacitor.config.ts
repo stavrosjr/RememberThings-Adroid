@@ -19,6 +19,10 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       overlaysWebView: false,
     },
+    SystemBars: {
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+    },
     LocalNotifications: {
       smallIcon: 'ic_stat_icon_config_sample',
       iconColor: '#203151',

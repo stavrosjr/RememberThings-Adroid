@@ -1,14 +1,19 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications';
-import type { AppView, AppointmentLetter, FamilyEvent, ReminderNote } from '../types';
+import type { AppView, AppointmentLetter, FamilyEvent, ReminderNote, SchoolTimetable } from '../types';
 import { addDaysISO, getTodayISO, parseISODate } from '../utils/dateUtils';
 import { expandSingleEventOccurrences } from '../utils/recurrenceUtils';
+import { getWeekdayNumber, resolveActiveTimetableWeek, sortTimetableLessons } from '../utils/timetableUtils';
 import { isNativePlatform } from './nativePlatform';
 
 const PREFS_STORAGE_KEY = 'rememberthings_notif_prefs_v1';
 const SCHEDULED_IDS_KEY = 'rememberthings_scheduled_notif_ids_v1';
 const SCHEDULED_COUNT_KEY = 'rememberthings_scheduled_notif_count_v1';
-const ANDROID_CHANNEL_ID = 'rememberthings_reminders';
+
+export const ANDROID_CHANNEL_ID = 'rememberthings_reminders';
+export const ANDROID_BRIEFING_CHANNEL_ID = 'rememberthings_daily_briefing';
+export const DAILY_BRIEFING_NOTIFICATION_ID = 100000;
+
 const MAX_SCHEDULED_NOTIFICATIONS = 50;
 const LOOKAHEAD_DAYS = 14;
 
@@ -16,6 +21,7 @@ export type NotificationLeadMinutes = 30 | 60 | 120 | 180;
 
 export interface NotificationPreferences {
   enabled: boolean;
+  persistentDailyEnabled: boolean;
   eveningBeforeEnabled: boolean;
   morningOfEnabled: boolean;
   timedLeadMinutes: NotificationLeadMinutes;
@@ -30,8 +36,18 @@ export interface NotificationTapPayload {
   letterId?: string;
 }
 
+export interface DailyTimelineSummary {
+  title: string;
+  body: string;
+  inboxList: string[];
+  largeBody: string;
+  summaryText: string;
+  itemCount: number;
+}
+
 const DEFAULT_PREFS: NotificationPreferences = {
   enabled: false,
+  persistentDailyEnabled: true,
   eveningBeforeEnabled: true,
   morningOfEnabled: true,
   timedLeadMinutes: 120,
@@ -57,6 +73,10 @@ export function getNotificationPrefs(): NotificationPreferences {
         : 120;
     return {
       enabled: Boolean(parsed.enabled),
+      persistentDailyEnabled:
+        typeof parsed.persistentDailyEnabled === 'boolean'
+          ? parsed.persistentDailyEnabled
+          : true,
       eveningBeforeEnabled:
         typeof parsed.eveningBeforeEnabled === 'boolean' ? parsed.eveningBeforeEnabled : true,
       morningOfEnabled:
@@ -110,6 +130,7 @@ export function getScheduledNotificationCount(): number {
 export async function ensureAndroidNotificationChannel(): Promise<void> {
   if (!isNativePlatform() || channelCreated) return;
   try {
+    // 1. Timed Reminders Alert Channel (High Importance with Sound & Vibration)
     await LocalNotifications.createChannel({
       id: ANDROID_CHANNEL_ID,
       name: 'RememberThings Reminders',
@@ -118,6 +139,17 @@ export async function ensureAndroidNotificationChannel(): Promise<void> {
       vibration: true,
       visibility: 1,
     });
+
+    // 2. Ongoing Daily Schedule Briefing Channel (Low Importance, Silent, Non-Intrusive Updates)
+    await LocalNotifications.createChannel({
+      id: ANDROID_BRIEFING_CHANNEL_ID,
+      name: "Today's Schedule Briefing",
+      description: 'Ongoing sticky summary of today\'s schedule, appointments, school lessons, and tasks',
+      importance: 2,
+      vibration: false,
+      visibility: 1,
+    });
+
     channelCreated = true;
   } catch {
     // ignore on platforms that do not support channels
@@ -127,26 +159,50 @@ export async function ensureAndroidNotificationChannel(): Promise<void> {
 export async function getNotificationPermissionStatus(): Promise<
   'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unavailable'
 > {
-  if (!isNativePlatform()) return 'unavailable';
-  try {
-    const res = await LocalNotifications.checkPermissions();
-    return res.display;
-  } catch {
-    return 'unavailable';
+  if (isNativePlatform()) {
+    try {
+      const res = await LocalNotifications.checkPermissions();
+      return res.display;
+    } catch {
+      return 'unavailable';
+    }
   }
+
+  // Web Browser / PWA Notification Permission
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    const perm = Notification.permission;
+    if (perm === 'granted') return 'granted';
+    if (perm === 'denied') return 'denied';
+    return 'prompt';
+  }
+
+  return 'unavailable';
 }
 
 export async function requestNotificationPermission(): Promise<boolean> {
-  if (!isNativePlatform()) return false;
-  try {
-    await ensureAndroidNotificationChannel();
-    const current = await LocalNotifications.checkPermissions();
-    if (current.display === 'granted') return true;
-    const requested = await LocalNotifications.requestPermissions();
-    return requested.display === 'granted';
-  } catch {
-    return false;
+  if (isNativePlatform()) {
+    try {
+      await ensureAndroidNotificationChannel();
+      const current = await LocalNotifications.checkPermissions();
+      if (current.display === 'granted') return true;
+      const requested = await LocalNotifications.requestPermissions();
+      return requested.display === 'granted';
+    } catch {
+      return false;
+    }
   }
+
+  // Web Browser / PWA Notification Request
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    try {
+      const perm = await Notification.requestPermission();
+      return perm === 'granted';
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 function formatEventTime(timeStr: string): string {
@@ -226,23 +282,190 @@ function writePreviousScheduledIds(ids: number[]): void {
 }
 
 export async function cancelAllScheduledReminders(): Promise<void> {
-  if (!isNativePlatform()) return;
-  try {
-    const pending = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
-    const prevIds = readPreviousScheduledIds();
-    const idSet = new Set<number>([
-      ...prevIds,
-      ...pending.notifications.map((n) => n.id),
-    ]);
-    if (idSet.size > 0) {
-      await LocalNotifications.cancel({
-        notifications: Array.from(idSet).map((id) => ({ id })),
-      });
+  if (isNativePlatform()) {
+    try {
+      const pending = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
+      const prevIds = readPreviousScheduledIds();
+      const idSet = new Set<number>([
+        ...prevIds,
+        ...pending.notifications.map((n) => n.id),
+        DAILY_BRIEFING_NOTIFICATION_ID,
+      ]);
+      if (idSet.size > 0) {
+        await LocalNotifications.cancel({
+          notifications: Array.from(idSet).map((id) => ({ id })),
+        });
+      }
+      try {
+        await LocalNotifications.removeDeliveredNotifications({
+          notifications: [{ id: DAILY_BRIEFING_NOTIFICATION_ID, title: '', body: '' }],
+        });
+      } catch {
+        // ignore delivery removal errors
+      }
+      writePreviousScheduledIds([]);
+    } catch {
+      // ignore cancellation failures
     }
-    writePreviousScheduledIds([]);
-  } catch {
-    // ignore cancellation failures
   }
+}
+
+/**
+ * Builds a compact chronological timeline summary of today's events, school lessons, and tasks.
+ */
+export function buildDailyTimelineSummary(params: {
+  events: FamilyEvent[];
+  reminders: ReminderNote[];
+  letters?: AppointmentLetter[];
+  timetables?: SchoolTimetable[];
+  todayISO?: string;
+}): DailyTimelineSummary {
+  const todayISO = params.todayISO || getTodayISO();
+
+  interface TimelineEntry {
+    timeMinutes: number; // 0..1440 for sorting, or 9999 for untimed
+    displayTime: string;
+    label: string;
+    detail?: string;
+    isTask?: boolean;
+  }
+
+  const entries: TimelineEntry[] = [];
+
+  // 1. Events today
+  for (const event of params.events) {
+    const occurrences = expandSingleEventOccurrences(event, todayISO, todayISO);
+    for (const _occ of occurrences) {
+      if (!event.allDay && event.startTime) {
+        const [hh = 0, mm = 0] = event.startTime.split(':').map(Number);
+        const mins = hh * 60 + mm;
+        entries.push({
+          timeMinutes: mins,
+          displayTime: formatEventTime(event.startTime),
+          label: event.title,
+          detail: event.location || undefined,
+        });
+      } else {
+        entries.push({
+          timeMinutes: 9999,
+          displayTime: 'All day',
+          label: event.title,
+          detail: event.category === 'birthday' ? 'Birthday' : event.location || undefined,
+        });
+      }
+    }
+  }
+
+  // 2. School Lessons today
+  const weekday = getWeekdayNumber(todayISO);
+  if (weekday && params.timetables && params.timetables.length > 0) {
+    for (const tt of params.timetables) {
+      if (tt.showOnMyDay === false) continue;
+      const weekCode = resolveActiveTimetableWeek(tt, todayISO, params.events);
+      const dayLessons = sortTimetableLessons(
+        tt.lessons.filter(
+          (l) =>
+            l.day === weekday &&
+            (tt.rotation === 'single' ? true : l.week === weekCode) &&
+            l.kind !== 'break' &&
+            l.kind !== 'registration'
+        )
+      );
+      for (const l of dayLessons) {
+        if (l.startTime) {
+          const [hh = 0, mm = 0] = l.startTime.split(':').map(Number);
+          const mins = hh * 60 + mm;
+          const roomTag = l.room ? ` (${l.room})` : '';
+          entries.push({
+            timeMinutes: mins,
+            displayTime: formatEventTime(l.startTime),
+            label: `${l.subject}${roomTag}`,
+            detail: tt.label || undefined,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Reminders due today
+  for (const rem of params.reminders) {
+    if (rem.completed || rem.dueDate !== todayISO) continue;
+    entries.push({
+      timeMinutes: 10000,
+      displayTime: '•',
+      label: rem.title,
+      isTask: true,
+    });
+  }
+
+  // Sort entries: timed items ascending, followed by all-day and reminders
+  entries.sort((a, b) => {
+    if (a.timeMinutes !== b.timeMinutes) return a.timeMinutes - b.timeMinutes;
+    return a.label.localeCompare(b.label);
+  });
+
+  const itemCount = entries.length;
+
+  if (itemCount === 0) {
+    return {
+      title: "Today's Schedule",
+      body: 'Nothing scheduled for today. Enjoy your day!',
+      inboxList: ['No events or tasks scheduled for today.'],
+      largeBody: 'Nothing scheduled for today.',
+      summaryText: 'My Day · Clear',
+      itemCount: 0,
+    };
+  }
+
+  const formattedLines = entries.map((entry) => {
+    if (entry.isTask) {
+      return `• ${entry.label}`;
+    }
+    if (entry.displayTime === 'All day') {
+      return `All day: ${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
+    }
+    return `${entry.displayTime} – ${entry.label}${entry.detail ? ` (${entry.detail})` : ''}`;
+  });
+
+  // Pick concise collapsed body preview
+  const now = new Date();
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const nextUpcoming = entries.find((e) => e.timeMinutes >= currentMinutes && e.timeMinutes < 9999);
+
+  let body = '';
+  if (nextUpcoming) {
+    const remainingCount = entries.filter((e) => e !== nextUpcoming).length;
+    body = `Next: ${nextUpcoming.displayTime} ${nextUpcoming.label}${
+      remainingCount > 0 ? ` · +${remainingCount} more today` : ''
+    }`;
+  } else {
+    body = formattedLines.slice(0, 2).join(' · ');
+    if (formattedLines.length > 2) {
+      body += ` · +${formattedLines.length - 2} more`;
+    }
+  }
+
+  // Android inboxList max 5 lines
+  const inboxList: string[] = [];
+  if (formattedLines.length <= 5) {
+    inboxList.push(...formattedLines);
+  } else {
+    inboxList.push(...formattedLines.slice(0, 4));
+    inboxList.push(`+ ${formattedLines.length - 4} more on My Day`);
+  }
+
+  const title = `Today's Schedule (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`;
+  const summaryText = `${itemCount} ${itemCount === 1 ? 'item' : 'items'} today`;
+  const largeBody = formattedLines.join('\n');
+
+  return {
+    title,
+    body,
+    inboxList,
+    largeBody,
+    summaryText,
+    itemCount,
+  };
 }
 
 interface CandidateNotification {
@@ -254,9 +477,9 @@ export async function reconcileLocalNotifications(params: {
   events: FamilyEvent[];
   reminders: ReminderNote[];
   letters: AppointmentLetter[];
+  timetables?: SchoolTimetable[];
   prefs?: NotificationPreferences;
 }): Promise<number> {
-  if (!isNativePlatform()) return 0;
   const prefs = params.prefs || getNotificationPrefs();
 
   if (!prefs.enabled) {
@@ -269,6 +492,48 @@ export async function reconcileLocalNotifications(params: {
     return 0;
   }
 
+  const todayISO = getTodayISO();
+  const briefing = buildDailyTimelineSummary({
+    events: params.events,
+    reminders: params.reminders,
+    letters: params.letters,
+    timetables: params.timetables,
+    todayISO,
+  });
+
+  // --- 1. WEB / PWA NOTIFICATION SYNC ---
+  if (!isNativePlatform()) {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      if (prefs.persistentDailyEnabled) {
+        try {
+          if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg && 'showNotification' in reg) {
+              await reg.showNotification(briefing.title, {
+                body: briefing.largeBody || briefing.body,
+                tag: 'rememberthings-daily-briefing',
+                icon: '/assets/rememberthings_icon.jpg',
+                badge: '/assets/rememberthings_icon.jpg',
+                data: { view: 'planner', dateISO: todayISO },
+              });
+            } else {
+              new Notification(briefing.title, {
+                body: briefing.body,
+                tag: 'rememberthings-daily-briefing',
+                icon: '/assets/rememberthings_icon.jpg',
+              });
+            }
+          }
+        } catch {
+          // ignore web notification dispatch errors
+        }
+      }
+    }
+    saveNotificationPrefs({ lastReconciledAt: Date.now() });
+    return briefing.itemCount;
+  }
+
+  // --- 2. ANDROID NATIVE NOTIFICATION SYNC ---
   await ensureAndroidNotificationChannel();
 
   let allowExact = false;
@@ -279,7 +544,6 @@ export async function reconcileLocalNotifications(params: {
     allowExact = false;
   }
 
-  const todayISO = getTodayISO();
   const horizonISO = addDaysISO(todayISO, LOOKAHEAD_DAYS);
   const nowMs = Date.now();
   const minFireMs = nowMs + 30_000;
@@ -326,6 +590,7 @@ export async function reconcileLocalNotifications(params: {
     });
   };
 
+  // Timed Advance Alerts & Morning/Evening Summaries
   for (const event of params.events) {
     const occurrences = expandSingleEventOccurrences(event, todayISO, horizonISO);
     for (const occ of occurrences) {
@@ -430,25 +695,146 @@ export async function reconcileLocalNotifications(params: {
   candidates.sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime());
   const selected = candidates.slice(0, MAX_SCHEDULED_NOTIFICATIONS).map((c) => c.schema);
 
+  // Add the Persistent Daily Briefing Notification if enabled
+  const notificationsToSchedule: LocalNotificationSchema[] = [...selected];
+
+  if (prefs.persistentDailyEnabled) {
+    notificationsToSchedule.push({
+      id: DAILY_BRIEFING_NOTIFICATION_ID,
+      title: briefing.title,
+      body: briefing.body,
+      inboxList: briefing.inboxList,
+      largeBody: briefing.largeBody,
+      summaryText: briefing.summaryText,
+      channelId: ANDROID_BRIEFING_CHANNEL_ID,
+      smallIcon: 'ic_stat_icon_config_sample',
+      iconColor: '#203151',
+      ongoing: true,
+      autoCancel: false,
+      schedule: {
+        at: new Date(Date.now() + 500),
+      },
+      extra: {
+        view: 'planner',
+        dateISO: todayISO,
+      } satisfies NotificationTapPayload,
+    });
+  } else {
+    // If persistent daily briefing is disabled, remove any existing delivered briefing
+    try {
+      await LocalNotifications.removeDeliveredNotifications({
+        notifications: [{ id: DAILY_BRIEFING_NOTIFICATION_ID, title: '', body: '' }],
+      });
+    } catch {
+      // ignore
+    }
+  }
+
   await cancelAllScheduledReminders();
-  if (selected.length > 0) {
-    await LocalNotifications.schedule({ notifications: selected });
-    writePreviousScheduledIds(selected.map((n) => n.id));
+  if (notificationsToSchedule.length > 0) {
+    await LocalNotifications.schedule({ notifications: notificationsToSchedule });
+    writePreviousScheduledIds(notificationsToSchedule.map((n) => n.id));
   } else {
     writePreviousScheduledIds([]);
   }
 
   saveNotificationPrefs({ lastReconciledAt: Date.now() });
-  return selected.length;
+  return notificationsToSchedule.length;
 }
 
-export async function sendTestLocalNotification(): Promise<boolean> {
-  if (!isNativePlatform()) return false;
+export async function sendTestLocalNotification(
+  type: 'alert' | 'briefing' = 'alert',
+  overrideSummary?: DailyTimelineSummary
+): Promise<boolean> {
   const granted = await requestNotificationPermission();
   if (!granted) return false;
 
+  const todayISO = getTodayISO();
+
+  // Web Browser fallback
+  if (!isNativePlatform()) {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        if (type === 'briefing') {
+          const summary = overrideSummary || {
+            title: "Today's Schedule (3 items)",
+            body: 'Next: 11:30 Hospital ENT (St. Thomas) · 2 more today',
+            inboxList: [
+              '08:45 – Registration & Maths (Room S14)',
+              '11:30 – Hospital ENT Appointment (St. Thomas)',
+              '15:30 – Pick up Leo from School',
+            ],
+            largeBody:
+              '08:45 – Registration & Maths (Room S14)\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School',
+            summaryText: '3 items today',
+            itemCount: 3,
+          };
+          new Notification(summary.title, {
+            body: summary.largeBody,
+            tag: 'rememberthings-daily-briefing',
+            icon: '/assets/rememberthings_icon.jpg',
+          });
+        } else {
+          new Notification('RememberThings notification ready', {
+            body: 'Upcoming appointments, school days, birthdays, and reminders will appear here.',
+            tag: 'rememberthings-test',
+            icon: '/assets/rememberthings_icon.jpg',
+          });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // Native Android
   await ensureAndroidNotificationChannel();
 
+  if (type === 'briefing') {
+    const summary = overrideSummary || {
+      title: "Today's Schedule (3 items)",
+      body: 'Next: 11:30 Hospital ENT (St. Thomas) · 2 more today',
+      inboxList: [
+        '08:45 – Registration & Maths (Room S14)',
+        '11:30 – Hospital ENT Appointment (St. Thomas)',
+        '15:30 – Pick up Leo from School',
+      ],
+      largeBody:
+        '08:45 – Registration & Maths (Room S14)\n11:30 – Hospital ENT Appointment (St. Thomas)\n15:30 – Pick up Leo from School',
+      summaryText: '3 items today',
+      itemCount: 3,
+    };
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: DAILY_BRIEFING_NOTIFICATION_ID,
+          title: summary.title,
+          body: summary.body,
+          inboxList: summary.inboxList,
+          largeBody: summary.largeBody,
+          summaryText: summary.summaryText,
+          channelId: ANDROID_BRIEFING_CHANNEL_ID,
+          smallIcon: 'ic_stat_icon_config_sample',
+          iconColor: '#203151',
+          ongoing: true,
+          autoCancel: false,
+          schedule: {
+            at: new Date(Date.now() + 500),
+          },
+          extra: {
+            view: 'planner',
+            dateISO: todayISO,
+          } satisfies NotificationTapPayload,
+        },
+      ],
+    });
+    return true;
+  }
+
+  // Standard timed test alert (3 seconds later)
   let allowExact = false;
   try {
     const exactSetting = await LocalNotifications.checkExactNotificationSetting();
@@ -475,7 +861,7 @@ export async function sendTestLocalNotification(): Promise<boolean> {
         },
         extra: {
           view: 'planner',
-          dateISO: getTodayISO(),
+          dateISO: todayISO,
         } satisfies NotificationTapPayload,
       },
     ],

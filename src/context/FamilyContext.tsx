@@ -562,9 +562,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hasHousehold, bankHolidayRegion]);
 
-  // Schedule rolling 14-day local notifications on native Android whenever household data changes
+  // Schedule rolling notifications whenever household data changes (native Android & Web/PWA)
   useEffect(() => {
-    if (!isNativePlatform() || !hasHousehold || dataLoading) return;
+    if (!hasHousehold || dataLoading) return;
     const prefs = getNotificationPrefs();
     if (!prefs.enabled) return;
     const timerId = window.setTimeout(() => {
@@ -572,11 +572,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         events,
         reminders,
         letters,
+        timetables,
         prefs,
       });
     }, 450);
     return () => window.clearTimeout(timerId);
-  }, [hasHousehold, dataLoading, events, reminders, letters]);
+  }, [hasHousehold, dataLoading, events, reminders, letters, timetables]);
 
   // Reconcile Firestore connection, cached bank holidays, and local notifications when returning online
   useEffect(() => {
@@ -596,11 +597,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         });
         const prefs = getNotificationPrefs();
         if (prefs.enabled) {
-          void reconcileLocalNotifications({ events, reminders, letters, prefs });
+          void reconcileLocalNotifications({ events, reminders, letters, timetables, prefs });
         }
       }
     });
-  }, [hasHousehold, bankHolidayRegion, events, reminders, letters]);
+  }, [hasHousehold, bankHolidayRegion, events, reminders, letters, timetables]);
 
   // Watch private /users/{uid} pointer for active householdId, with automatic fallback querying of families collection by ownerUid, memberUids, ownerId, or members
   const userUid = user?.uid ?? '';

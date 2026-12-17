@@ -177,7 +177,7 @@ export function AuthGate() {
 
   if (!authReady || (user && householdLoading)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FDFBF5] dark:bg-[#0D1422] p-6">
+      <div className="min-h-dvh flex items-center justify-center bg-[#FDFBF5] dark:bg-[#0D1422] p-6 pt-safe pb-safe">
         <div className="w-full max-w-sm space-y-3">
           <div className="h-5 w-28 bg-[#ECE6D6] dark:bg-[#223250] rounded-lg animate-pulse" />
           <div className="h-4 w-56 bg-[#ECE6D6] dark:bg-[#1C2A45] rounded-lg animate-pulse" />

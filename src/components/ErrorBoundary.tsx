@@ -214,7 +214,7 @@ export class ErrorBoundary extends React.Component<
     if (variant === 'modal') {
       return (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/50 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-stone-950/50 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
         >
@@ -228,7 +228,7 @@ export class ErrorBoundary extends React.Component<
     }
 
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-[#FDFBF5] dark:bg-[#0D1422] p-6">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-[#FDFBF5] dark:bg-[#0D1422] p-6 pt-safe pb-safe">
         {card}
       </div>
     );

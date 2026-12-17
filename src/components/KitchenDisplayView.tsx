@@ -726,9 +726,9 @@ export function KitchenDisplayView({
 
   return (
     <div className={effectiveDark ? 'dark' : ''}>
-      <div className="min-h-[100dvh] md:h-[100dvh] bg-[#FDFBF5] dark:bg-[#0B1220] text-stone-900 dark:text-stone-100 flex flex-col md:overflow-hidden select-none">
+      <div className="min-h-dvh md:h-dvh bg-[#FDFBF5] dark:bg-[#0B1220] text-stone-900 dark:text-stone-100 flex flex-col md:overflow-hidden select-none">
         {/* Top wallboard bar: 3px sunflower yellow signature stripe */}
-        <header className="shrink-0 bg-white/95 dark:bg-[#111A2B]/95 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] px-safe-inset">
+        <header className="shrink-0 bg-white/95 dark:bg-[#111A2B]/95 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] pt-safe px-safe-inset">
           <div className="px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
             {/* Clock + Date + Brand */}
             <div className="flex items-center gap-3 min-w-0">
@@ -892,7 +892,7 @@ export function KitchenDisplayView({
         </header>
 
         {/* Main display stage */}
-        <main className="flex-1 min-h-0 px-safe py-3 sm:py-4 flex flex-col">
+        <main className="flex-1 min-h-0 px-safe pt-3 sm:pt-4 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-[max(1rem,var(--safe-bottom))] flex flex-col">
           {boardTab === 'today' ? (
             <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4">
               {/* LEFT COLUMN: Today's Schedule + Due & Overdue Reminders */}

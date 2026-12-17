@@ -793,7 +793,7 @@ export function EventModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[var(--safe-top)] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="event-drawer-title"
@@ -804,7 +804,7 @@ export function EventModal({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-lg max-h-[92dvh] sm:max-h-[88dvh] bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden">
+      <div className="relative z-10 w-full max-w-lg max-h-[calc(94dvh-var(--safe-top))] sm:max-h-[calc(88dvh-var(--safe-top)-var(--safe-bottom))] bg-[#FDFBF5] dark:bg-[#152036] border-t sm:border border-[#E6DFCC] dark:border-[#283A5C] rounded-t-3xl sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden">
         {/* Mobile bottom-sheet drag handle */}
         <div className="flex justify-center pt-2.5 pb-1 shrink-0 sm:hidden" aria-hidden="true">
           <span className="w-10 h-1 rounded-full bg-stone-300 dark:bg-[#33486E]" />
@@ -2077,7 +2077,7 @@ export function EventModal({
         </form>
 
         {/* Pinned bottom CTA bar: single full-width primary button */}
-        <div className="px-5 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom,0px))] border-t border-[#ECE6D6] dark:border-[#223250] shrink-0 bg-[#FDFBF5] dark:bg-[#152036]">
+        <div className="px-5 pt-2.5 pb-[max(1rem,var(--safe-bottom))] border-t border-[#ECE6D6] dark:border-[#223250] shrink-0 bg-[#FDFBF5] dark:bg-[#152036]">
           <button
             type="submit"
             form="event-drawer-form"

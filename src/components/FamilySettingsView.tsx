@@ -1383,8 +1383,11 @@ export function FamilySettingsView({
         )}
       </section>
 
-      {/* Native notifications & device sync on Android, or Install app (PWA) on web */}
-      {isNativePlatform() ? <DeviceNotificationsSection /> : <PWAInstallSettingsSection />}
+      {/* Device notifications & schedule briefing */}
+      <DeviceNotificationsSection />
+
+      {/* PWA app install prompt for web browsers */}
+      {!isNativePlatform() && <PWAInstallSettingsSection />}
       </div>
 
       <div className="space-y-3">

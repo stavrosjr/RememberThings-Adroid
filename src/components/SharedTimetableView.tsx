@@ -404,7 +404,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
   return (
     <div className="min-h-dvh bg-[#FDFBF5] dark:bg-[#0D1422] text-stone-900 dark:text-stone-100 flex flex-col">
       {/* Slim header */}
-      <header className="border-b border-[#E6DFCC] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 backdrop-blur-xs">
+      <header className="border-b border-[#E6DFCC] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 backdrop-blur-xs pt-safe">
         <div className="max-w-5xl mx-auto px-safe py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
@@ -852,7 +852,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
         )}
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto px-safe py-4 text-center text-[11px] text-stone-400 dark:text-stone-500 flex flex-col sm:flex-row items-center justify-between gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <footer className="max-w-5xl w-full mx-auto px-safe py-4 text-center text-[11px] text-stone-400 dark:text-stone-500 flex flex-col sm:flex-row items-center justify-between gap-2 pb-[max(1rem,var(--safe-bottom))]">
         <span>Tip: Add this page to your phone home screen for one-tap access.</span>
         <button
           type="button"

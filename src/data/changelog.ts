@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.22.11';
+export const APP_VERSION = '1.23.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,26 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.23.0',
+    changeType: 'minor',
+    date: '17 Dec 2026',
+    title: 'Persistent daily schedule notifications & timed reminders',
+    items: [
+      'Added an ongoing daily schedule briefing notification for Android and Web PWA displaying a compact chronological timeline of today\'s events, school lessons, and tasks directly in the device notification shade.',
+      'Introduced dual notification channels on native Android (low-noise silent channel for ongoing daily briefings and high-importance sound/vibration channel for timed appointment alerts).',
+      'Added daily briefing preview testing and notification controls in Settings with support for both Android native and Web browser environments.',
+    ],
+  },
+  {
+    version: '1.22.12',
+    changeType: 'patch',
+    date: '17 Dec 2026',
+    title: 'Fix edge-to-edge safe-area and mobile/tablet screen clipping',
+    items: [
+      'Combined Android Capacitor SystemBars CSS inset variables with env() safe-area insets and updated toolbars, navigation, full-screen views, and modal sheets so controls stay unclipped across phones, tablets, and edge-to-edge displays.',
+    ],
+  },
   {
     version: '1.22.11',
     changeType: 'patch',
