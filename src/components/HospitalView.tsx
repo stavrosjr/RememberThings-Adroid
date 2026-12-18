@@ -43,6 +43,12 @@ interface HospitalViewProps {
   onScanLetter: (attachEvent?: FamilyEvent | null, mode?: 'appointment' | 'archive') => void;
   onViewLetter: (letter: AppointmentLetter) => void;
   onViewLetterId: (letterId: string) => void;
+  focusRequest?: {
+    dateISO?: string;
+    memberId?: string;
+    eventId?: string;
+    nonce: number;
+  } | null;
 }
 
 type HospitalTab = 'appointments' | 'letters';
@@ -54,6 +60,7 @@ export function HospitalView({
   onScanLetter,
   onViewLetter,
   onViewLetterId,
+  focusRequest,
 }: HospitalViewProps) {
   const {
     events,
@@ -74,7 +81,9 @@ export function HospitalView({
   const [selectedMemberId, setSelectedMemberId] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
+  const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
 
   const todayISO = useLiveTodayISO();
 
@@ -83,8 +92,56 @@ export function HospitalView({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    setSubTab('appointments');
+    setQuery('');
+    setSelectedMemberId('all');
+
+    if (focusRequest.eventId) {
+      const targetEv = events.find((e) => e.id === focusRequest.eventId);
+      if (targetEv) {
+        if (targetEv.endDate < todayISO) {
+          setApptScope('past');
+          setSecondaryApptsOpen(true);
+        } else {
+          setApptScope('upcoming');
+          const upcomingAll = events
+            .filter((ev) => ev.category === 'health' && ev.endDate >= todayISO)
+            .sort((a, b) => {
+              if (a.startDate !== b.startDate) return a.startDate.localeCompare(b.startDate);
+              return (a.startTime || '').localeCompare(b.startTime || '');
+            });
+          if (upcomingAll[0]?.id !== targetEv.id) {
+            setSecondaryApptsOpen(true);
+          }
+        }
+      }
+
+      setHighlightedEventId(focusRequest.eventId);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedEventId(null);
+        highlightTimeoutRef.current = null;
+      }, 4500);
+
+      const targetId = focusRequest.eventId;
+      window.setTimeout(() => {
+        const el = document.getElementById(`hospital-appt-${targetId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 80);
+    }
+  }, [focusRequest, events, todayISO]);
 
   useEffect(() => {
     if (!lettersLoaded) {
@@ -193,8 +250,17 @@ export function HospitalView({
 
   const renderAppointmentRow = (ev: FamilyEvent, showCountdown = true) => {
     const daysAway = diffDaysISO(todayISO, ev.startDate);
+    const isHighlighted = highlightedEventId === ev.id;
     return (
-      <div key={ev.id} className="px-3.5 sm:px-5 py-3 sm:py-4 space-y-2 sm:space-y-2.5">
+      <div
+        id={`hospital-appt-${ev.id}`}
+        key={ev.id}
+        className={`px-3.5 sm:px-5 py-3 sm:py-4 space-y-2 sm:space-y-2.5 transition-all duration-300 ${
+          isHighlighted
+            ? 'bg-amber-100/90 dark:bg-amber-950/60 ring-2 ring-inset ring-amber-500 shadow-md'
+            : ''
+        }`}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <button
             type="button"

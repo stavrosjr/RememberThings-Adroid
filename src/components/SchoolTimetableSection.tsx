@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  Download,
   Eye,
   ImagePlus,
   Link2,
@@ -18,6 +19,7 @@ import {
   Loader2,
   MessageSquareText,
   Plus,
+  Printer,
   RefreshCw,
   Share2,
   ShoppingBag,
@@ -77,8 +79,10 @@ import {
   sanitizeIngredientsByDate,
   sanitizeTimetableLesson,
   sortTimetableLessons,
+  isUsingFallbackShareOrigin,
   TIMETABLE_DAYS,
 } from '../utils/timetableUtils';
+import { exportTimetableAsImage } from '../utils/timetableExport';
 import { ErrorBoundary } from './ErrorBoundary';
 import { MemberAvatar } from './MemberAvatar';
 import { SharedTimetableView } from './SharedTimetableView';
@@ -332,6 +336,7 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
   const [confirmRotate, setConfirmRotate] = useState(false);
   const [copiedFlag, setCopiedFlag] = useState<'link' | 'day' | 'week' | null>(null);
   const [previewToken, setPreviewToken] = useState<string | null>(null);
+  const [exportingShareImage, setExportingShareImage] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -1760,16 +1765,11 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                         </button>
                       </div>
 
-                      {offReason && (
-                        <div className="px-4 py-2 bg-amber-50/75 dark:bg-amber-950/25 border-b border-amber-200/70 dark:border-amber-900/40 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300">
-                          <CalendarOff className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">
-                            Off school ({offReason.kindLabel}) · {offReason.title}
-                          </span>
+                      {offReason ? (
+                        <div className="px-4 py-6 text-center text-sm opacity-60 text-slate-400">
+                          No lessons - {offReason.title}
                         </div>
-                      )}
-
-                      {dayLessons.length === 0 ? (
+                      ) : dayLessons.length === 0 ? (
                         <div className="px-4 py-6 text-center text-xs text-stone-500 dark:text-stone-400">
                           No lessons listed for {formatWeekdayWithDate(selectedColISO)}.
                         </div>
@@ -2359,52 +2359,68 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                       })()}
                     </div>
 
-                    {(lessonsByDay.get(selectedDay)?.length ?? 0) === 0 ? (
-                      <div className="px-4 py-8 text-center space-y-2.5">
-                        <p className="text-sm text-stone-500 dark:text-stone-400">
-                          No lessons on {formatWeekdayWithDate(displayedWeekDates[selectedDay - 1])}
-                          {activeTimetable.rotation === 'two_week'
-                            ? ` (${formatWeekLabel(displayedWeek, activeTimetable.weekStyle)})`
-                            : ''}
-                          .
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openAddLesson(activeTimetable, displayedWeek, selectedDay)
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47]"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add lesson for {formatDayName(selectedDay)}
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
-                          {(lessonsByDay.get(selectedDay) ?? []).map((lsn) =>
-                            renderLessonRowMobile(
-                              activeTimetable,
-                              lsn,
-                              displayedWeekDates[selectedDay - 1]
-                            )
-                          )}
-                        </div>
-                        <div className="px-3.5 py-2.5 border-t border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between text-xs text-stone-400 dark:text-stone-500">
-                          <span>Tap a lesson to edit</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openAddLesson(activeTimetable, displayedWeek, selectedDay)
-                            }
-                            className="inline-flex items-center gap-1 font-medium text-brand-700 dark:text-gold-400 hover:underline"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            Add on {formatDayName(selectedDay, true)}
-                          </button>
-                        </div>
-                      </>
-                    )}
+                    {(() => {
+                      const selectedColISO = displayedWeekDates[selectedDay - 1];
+                      const selectedColOff =
+                        displayedWeekDayOffMap.get(`${activeTimetable.childId}|${selectedColISO}`) ??
+                        null;
+                      if (selectedColOff) {
+                        return (
+                          <div className="px-4 py-8 text-center text-sm opacity-60 text-slate-400">
+                            No lessons - {selectedColOff.title}
+                          </div>
+                        );
+                      }
+                      if ((lessonsByDay.get(selectedDay)?.length ?? 0) === 0) {
+                        return (
+                          <div className="px-4 py-8 text-center space-y-2.5">
+                            <p className="text-sm text-stone-500 dark:text-stone-400">
+                              No lessons on {formatWeekdayWithDate(selectedColISO)}
+                              {activeTimetable.rotation === 'two_week'
+                                ? ` (${formatWeekLabel(displayedWeek, activeTimetable.weekStyle)})`
+                                : ''}
+                              .
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAddLesson(activeTimetable, displayedWeek, selectedDay)
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47]"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Add lesson for {formatDayName(selectedDay)}
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <>
+                          <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+                            {(lessonsByDay.get(selectedDay) ?? []).map((lsn) =>
+                              renderLessonRowMobile(
+                                activeTimetable,
+                                lsn,
+                                selectedColISO
+                              )
+                            )}
+                          </div>
+                          <div className="px-3.5 py-2.5 border-t border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between text-xs text-stone-400 dark:text-stone-500">
+                            <span>Tap a lesson to edit</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAddLesson(activeTimetable, displayedWeek, selectedDay)
+                              }
+                              className="inline-flex items-center gap-1 font-medium text-brand-700 dark:text-gold-400 hover:underline"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Add on {formatDayName(selectedDay, true)}
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </>
                 ) : (
                   <div className="divide-y divide-[#E6DFCC] dark:divide-[#283A5C]">
@@ -2437,7 +2453,11 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                               Add
                             </button>
                           </div>
-                          {items.length === 0 ? (
+                          {colOff ? (
+                            <p className="px-3.5 py-3 text-xs opacity-60 text-slate-400">
+                              No lessons - {colOff.title}
+                            </p>
+                          ) : items.length === 0 ? (
                             <p className="px-3.5 py-3 text-xs text-stone-400 dark:text-stone-500">
                               No lessons listed
                             </p>
@@ -2504,8 +2524,12 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                         </button>
                       </div>
 
-                      <div className="p-2 space-y-1.5 flex-1">
-                        {items.length === 0 ? (
+                      <div className={`p-2 space-y-1.5 flex-1 ${colOff ? 'opacity-60 text-slate-400' : ''}`}>
+                        {colOff ? (
+                          <div className="w-full py-6 px-2 text-center text-[11px] text-slate-400">
+                            No lessons - {colOff.title}
+                          </div>
+                        ) : items.length === 0 ? (
                           <button
                             type="button"
                             onClick={() => openAddLesson(activeTimetable, displayedWeek, d.day)}
@@ -2678,7 +2702,26 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
             ? activeTimetable.shareToken
             : '';
         const shareUrl = activeToken ? buildTimetableShareUrl(activeToken) : '';
+        const usingPublicFallbackOrigin = isUsingFallbackShareOrigin();
         const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+        const isPrintHolidayWeek =
+          activeTimetable.skipHolidayWeeks &&
+          displayedWeekDates.length === 5 &&
+          displayedWeekDates.every((iso) =>
+            Boolean(displayedWeekDayOffMap.get(`${activeTimetable.childId}|${iso}`))
+          );
+        const printableLessonsByDay = TIMETABLE_DAYS.map((d) => ({
+          day: d,
+          colISO: displayedWeekDates[d.day - 1] || todayISO,
+          items: sortTimetableLessons(
+            activeTimetable.lessons.filter(
+              (l) =>
+                (activeTimetable.rotation === 'single' ? true : l.week === displayedWeek) &&
+                l.day === d.day &&
+                (showBreaksAndReg || (l.kind !== 'break' && l.kind !== 'registration'))
+            )
+          ),
+        }));
         const dayText = formatTimetableAsText({
           childName,
           label: activeTimetable.label,
@@ -2708,12 +2751,13 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
         });
 
         return (
-          <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] pt-[var(--safe-top)] sm:p-4"
-            onClick={(e) => {
-              if (e.target === e.currentTarget && !shareBusy) setShareOpen(false);
-            }}
-          >
+          <>
+            <div
+              className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[1px] pt-[var(--safe-top)] sm:p-4"
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !shareBusy) setShareOpen(false);
+              }}
+            >
             <div
               role="dialog"
               aria-modal="true"
@@ -2830,6 +2874,11 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                       <div className="px-3 py-2 rounded-xl bg-[#FDFBF5] dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] text-[11px] font-mono text-stone-700 dark:text-stone-200 break-all select-all">
                         {shareUrl}
                       </div>
+                      {usingPublicFallbackOrigin && (
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-snug">
+                          Uses your live web address so the link opens cleanly on {childName}&apos;s phone instead of localhost.
+                        </p>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2">
                         <button
@@ -3018,6 +3067,77 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                     </button>
                   </div>
                 </div>
+
+                {/* Printable sheet & PNG image export */}
+                <div className="bg-white dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+                  <p className="text-xs font-bold text-stone-900 dark:text-stone-50 flex items-center gap-1.5">
+                    <Download className="w-3.5 h-3.5 text-[#203151] dark:text-[#FFCB15]" />
+                    Image &amp; print copy
+                  </p>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Save a sharp PNG picture for WhatsApp or phone photos, or print a clean full-week sheet.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={exportingShareImage}
+                      onClick={async () => {
+                        setExportingShareImage(true);
+                        try {
+                          const outcome = await exportTimetableAsImage(
+                            {
+                              childName,
+                              label: activeTimetable.label,
+                              schoolName: activeTimetable.schoolName,
+                              rotation: activeTimetable.rotation,
+                              weekStyle: activeTimetable.weekStyle,
+                              week: displayedWeek,
+                              weekDatesISO: displayedWeekDates,
+                              weekRangeLabel: displayedWeekRangeLabel,
+                              todayISO,
+                              isHolidayWeek: isPrintHolidayWeek,
+                              hideTeachers: draftHideTeachers,
+                              hideSchool: draftHideSchool,
+                              includeBreaks: showBreaksAndReg,
+                              lessons: activeTimetable.lessons,
+                            },
+                            canNativeShare
+                          );
+                          showToast(
+                            outcome === 'shared'
+                              ? `Shared ${childName}'s timetable image.`
+                              : `Saved ${childName}'s timetable image.`,
+                            'success'
+                          );
+                        } catch {
+                          showToast('Could not export timetable image. Try Print instead.', 'error');
+                        } finally {
+                          setExportingShareImage(false);
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-800 dark:text-stone-100 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] min-h-[40px] disabled:opacity-60"
+                    >
+                      {exportingShareImage ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      Save image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                          window.print();
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-800 dark:text-stone-100 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] min-h-[40px]"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print week
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="px-4 sm:px-5 py-3 border-t border-[#ECE6D6] dark:border-[#223250] bg-white/80 dark:bg-[#111A2B]/80 flex justify-end pb-[max(0.75rem,var(--safe-bottom))] shrink-0">
@@ -3031,6 +3151,70 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
               </div>
             </div>
           </div>
+
+          {/* Dedicated print-only full week sheet */}
+          <div className="hidden print:block printable-timetable bg-white text-stone-900">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-stone-900">{childName}&apos;s timetable</h2>
+                <p className="text-xs text-stone-500 tabular-nums">
+                  {[
+                    activeTimetable.label,
+                    !draftHideSchool ? activeTimetable.schoolName : '',
+                    activeTimetable.rotation === 'two_week'
+                      ? formatWeekLabel(displayedWeek, activeTimetable.weekStyle)
+                      : 'Weekly timetable',
+                    displayedWeekRangeLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <span className="text-xs font-bold text-[#203151]">RememberThings</span>
+            </div>
+            {isPrintHolidayWeek && (
+              <div className="px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+                School holiday week · rotation is paused until lessons resume.
+              </div>
+            )}
+            <div className="grid grid-cols-5 divide-x divide-stone-200">
+              {printableLessonsByDay.map(({ day, colISO, items }) => (
+                <div key={day.day} className="min-w-0">
+                  <div className="px-2.5 py-2 border-b border-stone-200 text-xs font-bold text-stone-800 tabular-nums">
+                    {formatWeekdayWithDate(colISO)}
+                  </div>
+                  <div className="p-2 space-y-1.5">
+                    {items.length === 0 ? (
+                      <p className="py-4 text-center text-[11px] text-stone-400">No lessons</p>
+                    ) : (
+                      items.map((lsn) => {
+                        const timeRange = formatLessonTimeRange(lsn);
+                        const roomLabel = formatRoomLabel(lsn.room, true);
+                        const teacherText = !draftHideTeachers ? lsn.teacher : '';
+                        return (
+                          <div key={lsn.id} className="rounded-lg border border-stone-200 p-2">
+                            {(timeRange || lsn.period) && (
+                              <p className="text-[10px] text-stone-500 tabular-nums">
+                                {[timeRange, lsn.period].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                            <p className="text-xs font-semibold text-stone-900 leading-snug">
+                              {lsn.subject}
+                              {roomLabel ? ` · ${roomLabel}` : ''}
+                            </p>
+                            {teacherText && (
+                              <p className="text-[10px] text-stone-500 mt-0.5">{teacherText}</p>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          </>
         );
       })()}
 
@@ -3039,6 +3223,7 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[#FDFBF5] dark:bg-[#0D1422]">
           <SharedTimetableView
             token={previewToken}
+            isPreview
             onExitToApp={() => setPreviewToken(null)}
           />
         </div>

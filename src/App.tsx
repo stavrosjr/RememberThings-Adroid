@@ -198,6 +198,12 @@ function WorkspaceShell() {
     eventId?: string;
     nonce: number;
   } | null>(null);
+  const [hospitalFocusRequest, setHospitalFocusRequest] = useState<{
+    dateISO?: string;
+    memberId?: string;
+    eventId?: string;
+    nonce: number;
+  } | null>(null);
   const pendingNotificationTapRef = useRef<NotificationTapPayload | null>(null);
 
   // System back-button coordination via guarded browser history state
@@ -363,6 +369,13 @@ function WorkspaceShell() {
           });
         } else if (nextView === 'work') {
           setWorkFocusRequest({
+            dateISO: focus.dateISO,
+            memberId: focus.memberId,
+            eventId: focus.eventId,
+            nonce,
+          });
+        } else if (nextView === 'hospital') {
+          setHospitalFocusRequest({
             dateISO: focus.dateISO,
             memberId: focus.memberId,
             eventId: focus.eventId,
@@ -785,6 +798,7 @@ function WorkspaceShell() {
                       }
                       onViewLetter={(letter) => openLetterScreen(letter.id, letter)}
                       onViewLetterId={(id) => openLetterScreen(id, null)}
+                      focusRequest={hospitalFocusRequest}
                     />
                   ) : activeView === 'letter' ? (
                     <LetterDetailView

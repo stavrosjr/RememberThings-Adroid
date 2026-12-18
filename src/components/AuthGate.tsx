@@ -159,17 +159,7 @@ export function AuthGate() {
     try {
       await joinHousehold(invitePreview?.code || inviteCode);
     } catch (err) {
-      const errCode =
-        typeof err === 'object' && err !== null && 'code' in err && (err as { code?: unknown }).code
-          ? String((err as { code?: unknown }).code)
-          : '';
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'string'
-            ? err
-            : 'Unable to join household.';
-      setFormError(errCode && !errMsg.includes(errCode) ? `code: ${errCode} | ${errMsg}` : errMsg);
+      setFormError(formatFirestoreUserError(err, 'Unable to join household.'));
     } finally {
       setSubmitting(false);
     }
@@ -269,7 +259,7 @@ export function AuthGate() {
             </div>
 
             {formError && (
-              <div className="text-sm text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl px-3.5 py-2.5 break-words select-all">
+              <div className="text-sm text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl px-3.5 py-2.5 break-words">
                 {formError}
               </div>
             )}

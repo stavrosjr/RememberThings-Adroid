@@ -5,9 +5,11 @@ import {
   CalendarOff,
   ChevronLeft,
   ChevronRight,
+  Download,
   Loader2,
   Lock,
   Moon,
+  Printer,
   RefreshCw,
   Sun,
 } from 'lucide-react';
@@ -46,9 +48,12 @@ import {
   TIMETABLE_DAYS,
 } from '../utils/timetableUtils';
 
+import { exportTimetableAsImage } from '../utils/timetableExport';
+
 interface SharedTimetableViewProps {
   token: string;
   onExitToApp: () => void;
+  isPreview?: boolean;
 }
 
 function getLocalHHMM(): string {
@@ -56,11 +61,17 @@ function getLocalHHMM(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewProps) {
+export function SharedTimetableView({
+  token,
+  onExitToApp,
+  isPreview = false,
+}: SharedTimetableViewProps) {
   const [loading, setLoading] = useState(true);
   const [share, setShare] = useState<TimetableShare | null>(null);
   const [statusError, setStatusError] = useState<'invalid' | 'unavailable' | 'network' | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [exportingImage, setExportingImage] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -302,6 +313,46 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
 
   const viewingLiveWeek = weekOffset === 0;
 
+  const handleSaveImage = async () => {
+    if (!share || exportingImage) return;
+    setExportingImage(true);
+    setExportFeedback(null);
+    try {
+      const outcome = await exportTimetableAsImage(
+        {
+          childName: share.childName,
+          label: share.label,
+          schoolName: share.schoolName,
+          rotation: share.rotation,
+          weekStyle: share.weekStyle,
+          week: displayedWeek,
+          weekDatesISO: displayedWeekDates,
+          weekRangeLabel: displayedWeekRangeLabel,
+          todayISO,
+          isHolidayWeek: isHolidayWeekNow,
+          hideTeachers: share.hideTeachers,
+          hideSchool: share.hideSchool,
+          includeBreaks: showBreaksAndReg,
+          lessons: share.lessons,
+        },
+        false
+      );
+      setExportFeedback(outcome === 'downloaded' ? 'Saved timetable image.' : 'Image ready to share.');
+      window.setTimeout(() => setExportFeedback(null), 2600);
+    } catch {
+      setExportFeedback('Could not create image. Try printing instead.');
+      window.setTimeout(() => setExportFeedback(null), 3200);
+    } finally {
+      setExportingImage(false);
+    }
+  };
+
+  const handlePrint = () => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
   const renderRow = (lsn: TimetableLesson, colDateISO: string) => {
     const isTodayColumn = colDateISO === todayISO;
     const timeRange = formatLessonTimeRange(lsn);
@@ -389,7 +440,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
           {ingItemsForDay.length > 0 && (
             <div className="mt-1.5 rounded-lg bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50 px-2.5 py-1.5">
               <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                Ingredients needed today
+                Ingredients needed
               </p>
               <p className="text-[11px] text-stone-700 dark:text-stone-300 mt-0.5 leading-snug">
                 {ingItemsForDay.join(', ')}
@@ -403,31 +454,30 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
 
   return (
     <div className="min-h-dvh bg-[#FDFBF5] dark:bg-[#0D1422] text-stone-900 dark:text-stone-100 flex flex-col">
-      {/* Slim header */}
-      <header className="border-b border-[#E6DFCC] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 backdrop-blur-xs pt-safe">
+      {/* Slim header — title only, no navigation links */}
+      <header className="no-print border-b border-[#E6DFCC] dark:border-[#223250] bg-white/90 dark:bg-[#111A2B]/90 backdrop-blur-xs pt-safe">
         <div className="max-w-5xl mx-auto px-safe py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-7 h-7 rounded-full bg-[#FFCB15] text-[#0D1422] font-display font-black text-xs inline-flex items-center justify-center shrink-0 tracking-tighter"
-              aria-hidden="true"
-            >
-              RT
-            </span>
-            <span className="font-display text-sm font-bold text-[#203151] dark:text-stone-100 truncate">
-              RememberThings
-            </span>
-            <span className="text-xs text-stone-400 dark:text-stone-500 hidden sm:inline">
-              · Read-only timetable
-            </span>
-          </div>
+          <span className="font-display text-base font-bold text-[#203151] dark:text-stone-100 whitespace-nowrap shrink-0">
+            RememberThings
+          </span>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPreview && (
+              <button
+                type="button"
+                onClick={onExitToApp}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] whitespace-nowrap min-h-[40px]"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Close preview
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setReloadTick((n) => n + 1)}
               aria-label="Refresh timetable"
               title="Refresh timetable"
-              className="p-2 rounded-xl text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white hover:bg-[#F3EEE0] dark:hover:bg-[#1C2B47] transition-colors"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white hover:bg-[#F3EEE0] dark:hover:bg-[#1C2B47] transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -435,7 +485,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
               type="button"
               onClick={() => setDark((d) => !d)}
               aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="p-2 rounded-xl text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white hover:bg-[#F3EEE0] dark:hover:bg-[#1C2B47] transition-colors"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white hover:bg-[#F3EEE0] dark:hover:bg-[#1C2B47] transition-colors"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -464,28 +514,32 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                 ? 'Check your internet connection and tap retry.'
                 : 'The link may have been turned off or replaced with a new one. Ask your parent for an updated link.'}
             </p>
-            <div className="pt-2 flex items-center justify-center gap-2">
-              {statusError === 'network' && (
-                <button
-                  type="button"
-                  onClick={() => setReloadTick((n) => n + 1)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#203151] text-white dark:bg-[#FFCB15] dark:text-[#0D1422]"
-                >
-                  Retry
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onExitToApp}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47]"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to RememberThings
-              </button>
-            </div>
+            {(statusError === 'network' || isPreview) && (
+              <div className="pt-2 flex items-center justify-center gap-2">
+                {statusError === 'network' && (
+                  <button
+                    type="button"
+                    onClick={() => setReloadTick((n) => n + 1)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#203151] text-white dark:bg-[#FFCB15] dark:text-[#0D1422] min-h-[40px]"
+                  >
+                    Retry
+                  </button>
+                )}
+                {isPreview && (
+                  <button
+                    type="button"
+                    onClick={onExitToApp}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] min-h-[40px]"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Close preview
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ) : (
-          <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden">
+          <section className="printable-timetable bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden">
             {/* Child identity header */}
             <div className="px-4 sm:px-5 py-4 border-b border-[#ECE6D6] dark:border-[#223250] space-y-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -515,21 +569,21 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="no-print flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="inline-flex items-center gap-1 p-0.5 bg-[#FAF7EE] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl text-xs">
                     <button
                       type="button"
                       onClick={() => setWeekOffset((o) => o - 1)}
                       aria-label="Previous week"
-                      className="p-1.5 rounded-lg text-stone-600 dark:text-stone-300 hover:bg-[#ECE6D6] dark:hover:bg-[#1E2E4D]"
+                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-stone-600 dark:text-stone-300 hover:bg-[#ECE6D6] dark:hover:bg-[#1E2E4D]"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setWeekOffset(0)}
-                      className={`px-2.5 py-1 rounded-lg font-semibold tabular-nums transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-lg font-semibold tabular-nums transition-colors whitespace-nowrap ${
                         weekOffset === 0
                           ? 'bg-white dark:bg-[#152036] text-stone-950 dark:text-white shadow-xs'
                           : 'text-stone-700 dark:text-stone-200'
@@ -541,7 +595,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                       type="button"
                       onClick={() => setWeekOffset((o) => o + 1)}
                       aria-label="Next week"
-                      className="p-1.5 rounded-lg text-stone-600 dark:text-stone-300 hover:bg-[#ECE6D6] dark:hover:bg-[#1E2E4D]"
+                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-stone-600 dark:text-stone-300 hover:bg-[#ECE6D6] dark:hover:bg-[#1E2E4D]"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -576,9 +630,9 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
                   {(hiddenBreaksCount > 0 || showBreaksAndReg) && (
-                    <label className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-300 cursor-pointer select-none">
+                    <label className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-300 cursor-pointer select-none whitespace-nowrap">
                       <input
                         type="checkbox"
                         checked={showBreaksAndReg}
@@ -589,11 +643,35 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                     </label>
                   )}
 
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={exportingImage}
+                      onClick={() => void handleSaveImage()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] font-medium whitespace-nowrap min-h-[40px] disabled:opacity-60"
+                    >
+                      {exportingImage ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      Save image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DAD1BA] dark:border-[#33486E] text-stone-700 dark:text-stone-200 hover:bg-[#F5F0E2] dark:hover:bg-[#1C2B47] font-medium whitespace-nowrap min-h-[40px]"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print
+                    </button>
+                  </div>
+
                   <div className="md:hidden inline-flex p-0.5 bg-[#ECE6D6] dark:bg-[#1C2A45] rounded-lg text-[11px]">
                     <button
                       type="button"
                       onClick={() => setMobileLayout('day')}
-                      className={`px-2 py-1 rounded-md font-medium ${
+                      className={`px-2.5 py-1.5 rounded-md font-medium whitespace-nowrap ${
                         mobileLayout === 'day'
                           ? 'bg-white dark:bg-[#152036] text-stone-900 dark:text-white'
                           : 'text-stone-600 dark:text-stone-400'
@@ -604,7 +682,7 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                     <button
                       type="button"
                       onClick={() => setMobileLayout('week')}
-                      className={`px-2 py-1 rounded-md font-medium ${
+                      className={`px-2.5 py-1.5 rounded-md font-medium whitespace-nowrap ${
                         mobileLayout === 'week'
                           ? 'bg-white dark:bg-[#152036] text-stone-900 dark:text-white'
                           : 'text-stone-600 dark:text-stone-400'
@@ -615,6 +693,18 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
                   </div>
                 </div>
               </div>
+
+              {exportFeedback && (
+                <p className="no-print text-xs font-medium text-[#203151] dark:text-[#FFCB15]" role="status">
+                  {exportFeedback}
+                </p>
+              )}
+              <p className="hidden print:block text-xs text-stone-500 tabular-nums">
+                {displayedWeekRangeLabel}
+                {share.rotation === 'two_week'
+                  ? ` · ${formatWeekLabel(displayedWeek, share.weekStyle)}`
+                  : ''}
+              </p>
             </div>
 
             {isHolidayWeekNow && (
@@ -624,8 +714,8 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
               </div>
             )}
 
-            {/* Mobile view (< md) */}
-            <div className="md:hidden">
+            {/* Mobile view (< md, hidden when printing so full week always prints) */}
+            <div className="md:hidden print:hidden">
               {mobileLayout === 'day' ? (
                 <>
                   <div className="p-2.5 border-b border-[#ECE6D6] dark:border-[#223250]">
@@ -726,8 +816,8 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
               )}
             </div>
 
-            {/* Desktop 5-column grid (md+) */}
-            <div className="hidden md:grid md:grid-cols-5 divide-x divide-[#ECE6D6] dark:divide-[#223250]">
+            {/* Desktop 5-column grid (md+ and always visible when printing) */}
+            <div className="hidden md:grid md:grid-cols-5 print:grid print:grid-cols-5 divide-x divide-[#ECE6D6] dark:divide-[#223250]">
               {TIMETABLE_DAYS.map((d) => {
                 const colISO = displayedWeekDates[d.day - 1];
                 const items = lessonsByDay.get(d.day) ?? [];
@@ -852,15 +942,8 @@ export function SharedTimetableView({ token, onExitToApp }: SharedTimetableViewP
         )}
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto px-safe py-4 text-center text-[11px] text-stone-400 dark:text-stone-500 flex flex-col sm:flex-row items-center justify-between gap-2 pb-[max(1rem,var(--safe-bottom))]">
+      <footer className="no-print max-w-5xl w-full mx-auto px-safe py-4 text-center text-[11px] text-stone-400 dark:text-stone-500 flex flex-col sm:flex-row items-center justify-center gap-2 pb-[max(1rem,var(--safe-bottom))]">
         <span>Tip: Add this page to your phone home screen for one-tap access.</span>
-        <button
-          type="button"
-          onClick={onExitToApp}
-          className="text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 underline-offset-2 hover:underline"
-        >
-          Open parent app
-        </button>
       </footer>
     </div>
   );

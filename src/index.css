@@ -166,7 +166,9 @@
     visibility: hidden;
   }
   .printable-letter,
-  .printable-letter * {
+  .printable-letter *,
+  .printable-timetable,
+  .printable-timetable * {
     visibility: visible;
   }
   .no-print {
@@ -182,5 +184,22 @@
     border: none !important;
     background: white !important;
     padding: 12px;
+  }
+  .printable-timetable {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    width: 100%;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 1px solid #d6d3d1 !important;
+    border-radius: 12px !important;
+    background: white !important;
+    color: #1c1917 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

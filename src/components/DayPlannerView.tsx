@@ -255,7 +255,7 @@ export function DayPlannerView({
   }, [filteredReminders]);
 
   const weekOccurrences = useMemo(() => {
-    const endISO = addDaysISO(todayISO, 6);
+    const endISO = addDaysISO(todayISO, 7);
     return expandEventsInRange(filteredEvents, todayISO, endISO);
   }, [filteredEvents, todayISO]);
 
@@ -309,7 +309,7 @@ export function DayPlannerView({
   // Derived combined PE kit & active ingredients across next 7 days and selected day
   const timetableExtrasByDay = useMemo(() => {
     const dateSet = new Set<string>([selectedDay]);
-    for (let i = 0; i < 7; i++) dateSet.add(addDaysISO(todayISO, i));
+    for (let i = 0; i <= 7; i++) dateSet.add(addDaysISO(todayISO, i));
     for (const c of miniCells) dateSet.add(c.iso);
     return deriveTimetableDayExtrasMap(Array.from(dateSet), {
       timetables,
@@ -436,11 +436,17 @@ export function DayPlannerView({
       totalItems: number;
     }> = [];
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 1; i <= 7; i++) {
       const iso = addDaysISO(todayISO, i);
       const d = parseISODate(iso);
       const dayEvts = weekOccurrences
-        .filter((o) => o.startDate <= iso && o.endDate >= iso && filterOccForDay(o, iso))
+        .filter(
+          (o) =>
+            o.startDate <= iso &&
+            o.endDate >= iso &&
+            o.event.category !== 'school_holiday' &&
+            filterOccForDay(o, iso)
+        )
         .sort((a, b) => {
           const aOff = isWorkRotaDayOff(a.event);
           const bOff = isWorkRotaDayOff(b.event);
@@ -498,8 +504,8 @@ export function DayPlannerView({
   );
 
   const next7DaysRangeLabel = useMemo(() => {
-    const startD = parseISODate(todayISO);
-    const endD = parseISODate(addDaysISO(todayISO, 6));
+    const startD = parseISODate(addDaysISO(todayISO, 1));
+    const endD = parseISODate(addDaysISO(todayISO, 7));
     const startDay = startD.getDate();
     const endFormatted = endD.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     return `${startDay}–${endFormatted}`;
@@ -511,8 +517,10 @@ export function DayPlannerView({
     if (!weekday || timetables.length === 0) return [];
 
     return timetables
-      .filter((tt) => {
-        if (!tt.showOnMyDay) return false;
+      .filter((tt) => Boolean(tt.showOnMyDay))
+      .map((tt) => {
+        const profile = profileMap.get(tt.childId) ?? null;
+        const childName = profile?.name ?? (tt.label || 'Child');
         const dayOff = findSchoolDayOffReason(
           selectedDay,
           [tt.childId],
@@ -520,11 +528,6 @@ export function DayPlannerView({
           publicBankHolidays,
           allChildIds
         );
-        return !dayOff;
-      })
-      .map((tt) => {
-        const profile = profileMap.get(tt.childId) ?? null;
-        const childName = profile?.name ?? (tt.label || 'Child');
         const weekCode = resolveActiveTimetableWeek(tt, selectedDay, events);
         const dayLessons = sortTimetableLessons(
           tt.lessons.filter(
@@ -540,10 +543,11 @@ export function DayPlannerView({
           profile,
           childName,
           weekCode,
+          dayOff,
           lessons: dayLessons,
         };
       })
-      .filter((group) => group.lessons.length > 0)
+      .filter((group) => group.lessons.length > 0 || Boolean(group.dayOff))
       .sort((a, b) => a.childName.localeCompare(b.childName));
   }, [
     selectedDay,
@@ -1038,7 +1042,17 @@ export function DayPlannerView({
                   <div className="flex items-center justify-between gap-3">
                     <button
                       type="button"
-                      onClick={() => onEditEvent(ev)}
+                      onClick={() => {
+                        if (ev.category === 'health') {
+                          onNavigate('hospital', {
+                            dateISO: selectedDay,
+                            memberId: ev.memberIds[0],
+                            eventId: ev.id,
+                          });
+                        } else {
+                          onEditEvent(ev);
+                        }
+                      }}
                       className="min-w-0 flex-1 text-left group space-y-0.5"
                     >
                       <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
@@ -1327,41 +1341,47 @@ export function DayPlannerView({
                     size="sm"
                     ariaHidden
                   />
-                  <div className="min-w-0 flex-1 text-xs leading-relaxed">
-                    <span className="font-semibold text-stone-900 dark:text-stone-100">
+                  <div className={`min-w-0 flex-1 text-xs leading-relaxed ${group.dayOff ? 'opacity-60 text-slate-400' : ''}`}>
+                    <span className={group.dayOff ? 'font-semibold text-slate-400' : 'font-semibold text-stone-900 dark:text-stone-100'}>
                       {group.childName}
                     </span>
-                    {group.timetable.rotation === 'two_week' && (
+                    {!group.dayOff && group.timetable.rotation === 'two_week' && (
                       <span className="text-stone-400 dark:text-stone-500">
                         {' · '}
                         {formatWeekLabel(group.weekCode, group.timetable.weekStyle, true)}
                       </span>
                     )}
                     <span className="text-stone-300 dark:text-stone-600 mx-1.5">—</span>
-                    <span className="text-stone-600 dark:text-stone-300">
-                      {group.lessons.map((lsn, idx) => {
-                        const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
-                        const roomLabel = formatRoomLabel(lsn.room, true);
-                        return (
-                          <React.Fragment key={lsn.id}>
-                            {idx > 0 && ' · '}
-                            <span>{lsn.subject}</span>
-                            {roomLabel && (
-                              <span className="text-stone-400 dark:text-stone-500">
-                                {' '}
-                                ({roomLabel})
-                              </span>
-                            )}
-                            {kit && (
-                              <span className="text-amber-700 dark:text-amber-400 font-medium">
-                                {' '}
-                                · {kit.label}
-                              </span>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </span>
+                    {group.dayOff ? (
+                      <span className="text-slate-400">
+                        No lessons - {group.dayOff.title}
+                      </span>
+                    ) : (
+                      <span className="text-stone-600 dark:text-stone-300">
+                        {group.lessons.map((lsn, idx) => {
+                          const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
+                          const roomLabel = formatRoomLabel(lsn.room, true);
+                          return (
+                            <React.Fragment key={lsn.id}>
+                              {idx > 0 && ' · '}
+                              <span>{lsn.subject}</span>
+                              {roomLabel && (
+                                <span className="text-stone-400 dark:text-stone-500">
+                                  {' '}
+                                  ({roomLabel})
+                                </span>
+                              )}
+                              {kit && (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {' '}
+                                  · {kit.label}
+                                </span>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1369,7 +1389,7 @@ export function DayPlannerView({
           ) : (
             <div className="divide-y divide-[#E6DFCC] dark:divide-[#283A5C]">
               {selectedDayTimetableGroups.map((group) => (
-                <div key={group.timetable.id}>
+                <div key={group.timetable.id} className={group.dayOff ? 'opacity-60 text-slate-400' : ''}>
                   <div className="px-4 py-2.5 bg-[#FAF7EE]/80 dark:bg-[#111A2B]/70 flex items-center gap-2.5 text-xs">
                     <MemberAvatar
                       profile={group.profile}
@@ -1377,11 +1397,11 @@ export function DayPlannerView({
                       size="sm"
                       ariaHidden
                     />
-                    <span className="font-semibold text-stone-900 dark:text-stone-100">
+                    <span className={group.dayOff ? 'font-semibold text-slate-400' : 'font-semibold text-stone-900 dark:text-stone-100'}>
                       {group.childName}
                     </span>
                     {(group.timetable.label || group.timetable.rotation === 'two_week') && (
-                      <span className="text-stone-500 dark:text-stone-400 truncate">
+                      <span className={`${group.dayOff ? 'text-slate-400' : 'text-stone-500 dark:text-stone-400'} truncate`}>
                         {'· '}
                         {[
                           group.timetable.label,
@@ -1394,48 +1414,54 @@ export function DayPlannerView({
                       </span>
                     )}
                   </div>
-                  <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
-                    {group.lessons.map((lsn) => {
-                      const timeRange = formatLessonTimeRange(lsn);
-                      const roomLabel = formatRoomLabel(lsn.room);
-                      const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
-                      return (
-                        <button
-                          key={lsn.id}
-                          type="button"
-                          onClick={() =>
-                            openSchoolTimetables({
-                              childId: group.timetable.childId,
-                              lessonId: lsn.id,
-                              dateISO: selectedDay,
-                            })
-                          }
-                          className="w-full text-left px-4 py-2 flex items-baseline gap-3 text-xs hover:bg-[#FAF7EE]/60 dark:hover:bg-[#1A2742]/50 transition-colors group"
-                        >
-                          <span className="w-[74px] shrink-0 text-stone-500 dark:text-stone-400 tabular-nums">
-                            {timeRange || lsn.period || '—'}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <span className="font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400">
-                              {lsn.subject}
+                  {group.dayOff ? (
+                    <div className="px-4 py-3 text-xs text-slate-400">
+                      No lessons - {group.dayOff.title}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+                      {group.lessons.map((lsn) => {
+                        const timeRange = formatLessonTimeRange(lsn);
+                        const roomLabel = formatRoomLabel(lsn.room);
+                        const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
+                        return (
+                          <button
+                            key={lsn.id}
+                            type="button"
+                            onClick={() =>
+                              openSchoolTimetables({
+                                childId: group.timetable.childId,
+                                lessonId: lsn.id,
+                                dateISO: selectedDay,
+                              })
+                            }
+                            className="w-full text-left px-4 py-2 flex items-baseline gap-3 text-xs hover:bg-[#FAF7EE]/60 dark:hover:bg-[#1A2742]/50 transition-colors group"
+                          >
+                            <span className="w-[74px] shrink-0 text-stone-500 dark:text-stone-400 tabular-nums">
+                              {timeRange || lsn.period || '—'}
                             </span>
-                            {roomLabel && (
-                              <span className="font-medium text-stone-600 dark:text-stone-300">
-                                {' · '}
-                                {roomLabel}
+                            <div className="min-w-0 flex-1">
+                              <span className="font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400">
+                                {lsn.subject}
                               </span>
-                            )}
-                            {kit && (
-                              <span className="text-amber-700 dark:text-amber-400 font-medium">
-                                {' · '}
-                                {kit.label}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                              {roomLabel && (
+                                <span className="font-medium text-stone-600 dark:text-stone-300">
+                                  {' · '}
+                                  {roomLabel}
+                                </span>
+                              )}
+                              {kit && (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {' · '}
+                                  {kit.label}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1492,7 +1518,7 @@ export function DayPlannerView({
                   className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-start gap-3 sm:gap-4 hover:bg-[#FAF7EE]/40 dark:hover:bg-[#111A2B]/30 transition-colors"
                 >
                   {/* Left Column: Day & Date */}
-                  <div className="w-16 sm:w-20 shrink-0 pt-0.5">
+                  <div className="w-14 shrink-0 pt-0.5">
                     <span className="block text-xs sm:text-sm font-semibold text-stone-900 dark:text-stone-100">
                       {group.weekday}
                     </span>
@@ -1501,13 +1527,14 @@ export function DayPlannerView({
                     </span>
                   </div>
 
-                  {/* Right Column: Items (Events, Kit, Ingredients, Reminders - No circular avatars) */}
-                  <div className="min-w-0 flex-1 space-y-2">
+                  {/* Right Column: Agenda Timeline items (left accent bar + stacked title/time) */}
+                  <div className="min-w-0 flex-1 space-y-2.5">
                     {/* Events */}
                     {group.events.map((occ) => {
                       const ev = occ.event;
                       const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
                       const isDayOff = isWorkRotaDayOff(ev);
+                      const binKind = getBinCollectionKind(ev);
                       const primaryPerson =
                         ev.memberIds.length > 0
                           ? profileMap.get(ev.memberIds[0])?.name?.split(/\s+/)[0]
@@ -1529,17 +1556,31 @@ export function DayPlannerView({
                           : ev.startTime;
 
                       const isWork = isWorkRotaEvent(ev) || ev.category === 'work';
+                      const isHealth = ev.category === 'health';
+                      const accentBarClass = binKind
+                        ? binKind === 'all_bins'
+                          ? 'bg-amber-600 dark:bg-amber-400'
+                          : 'bg-emerald-600 dark:bg-emerald-400'
+                        : isDayOff
+                          ? 'bg-stone-300 dark:bg-stone-600'
+                          : cat.dotClass;
 
                       return (
                         <div
                           key={occ.occurrenceKey}
-                          className="flex items-center justify-between gap-2 py-0.5"
+                          className="flex items-center justify-between gap-2"
                         >
                           <button
                             type="button"
                             onClick={() => {
                               if (isWork) {
                                 onNavigate('work', {
+                                  dateISO: group.iso || ev.startDate,
+                                  memberId: ev.memberIds[0],
+                                  eventId: ev.id,
+                                });
+                              } else if (isHealth) {
+                                onNavigate('hospital', {
                                   dateISO: group.iso || ev.startDate,
                                   memberId: ev.memberIds[0],
                                   eventId: ev.id,
@@ -1551,12 +1592,15 @@ export function DayPlannerView({
                                 });
                               }
                             }}
-                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                            className="flex items-stretch gap-2.5 min-w-0 flex-1 text-left group"
                           >
-                            {(() => {
-                              const binKind = getBinCollectionKind(ev);
-                              if (binKind) {
-                                return (
+                            <span
+                              aria-hidden="true"
+                              className={`w-1 rounded-full self-stretch shrink-0 ${accentBarClass}`}
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {binKind && (
                                   <Trash2
                                     className={`w-3.5 h-3.5 shrink-0 ${
                                       binKind === 'all_bins'
@@ -1565,29 +1609,21 @@ export function DayPlannerView({
                                     }`}
                                     aria-hidden="true"
                                   />
-                                );
-                              }
-                              return (
-                                <span
-                                  aria-hidden="true"
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
-                                  }`}
-                                />
-                              );
-                            })()}
-                            <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums w-14 sm:w-16 shrink-0">
-                              {timeString}
-                            </span>
-                            <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
-                              {displayTitle}
-                            </span>
-                            {isWorkRotaStarred(ev) && (
-                              <Star
-                                className="w-3 h-3 shrink-0 text-amber-500 fill-amber-400 ml-0.5"
-                                aria-label="Updated shift"
-                              />
-                            )}
+                                )}
+                                <span className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                                  {displayTitle}
+                                </span>
+                                {isWorkRotaStarred(ev) && (
+                                  <Star
+                                    className="w-3.5 h-3.5 shrink-0 text-amber-500 fill-amber-400"
+                                    aria-label="Updated shift"
+                                  />
+                                )}
+                              </div>
+                              <span className="block text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {timeString}
+                              </span>
+                            </div>
                           </button>
 
                           {ev.letterId && (
@@ -1605,7 +1641,7 @@ export function DayPlannerView({
 
                     {/* School PE kit */}
                     {group.peGroup && (
-                      <div className="flex items-center justify-between gap-2 py-0.5">
+                      <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -1618,21 +1654,29 @@ export function DayPlannerView({
                               selectDayAndSyncMini(group.iso);
                             }
                           }}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                          className="flex items-stretch gap-2.5 min-w-0 flex-1 text-left group"
                         >
-                          <Shirt className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-                          <span className="text-xs text-stone-500 dark:text-stone-400 w-14 sm:w-16 shrink-0">
-                            School
-                          </span>
-                          <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
-                            {group.peGroup.childIds.length > 0
-                              ? `PE kit · ${group.peGroup.childIds
-                                  .map((id) => profileMap.get(id)?.name?.split(/\s+/)[0])
-                                  .filter(Boolean)
-                                  .join(', ')
-                                  .replace(/,([^,]*)$/, ' &$1')}`
-                              : group.peGroup.label}
-                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="w-1 rounded-full self-stretch shrink-0 bg-sky-600 dark:bg-sky-400"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Shirt className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                              <span className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                                {group.peGroup.childIds.length > 0
+                                  ? `PE kit · ${group.peGroup.childIds
+                                      .map((id) => profileMap.get(id)?.name?.split(/\s+/)[0])
+                                      .filter(Boolean)
+                                      .join(', ')
+                                      .replace(/,([^,]*)$/, ' &$1')}`
+                                  : group.peGroup.label}
+                              </span>
+                            </div>
+                            <span className="block text-xs text-slate-500 dark:text-slate-400">
+                              School
+                            </span>
+                          </div>
                         </button>
                         {group.peGroup.peReminders.length > 0 && (
                           <button
@@ -1656,7 +1700,7 @@ export function DayPlannerView({
                       return (
                         <div
                           key={`7day_ing_${group.iso}_${ing.timetableId}_${ing.lessonId}`}
-                          className="flex items-center justify-between gap-2 py-0.5"
+                          className="flex items-center justify-between gap-2"
                         >
                           <button
                             type="button"
@@ -1667,15 +1711,23 @@ export function DayPlannerView({
                                 lessonId: ing.lessonId,
                               })
                             }
-                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                            className="flex items-stretch gap-2.5 min-w-0 flex-1 text-left group"
                           >
-                            <ChefHat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums w-14 sm:w-16 shrink-0">
-                              {ing.startTime || '12:15'}
-                            </span>
-                            <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
-                              {ingSummary}
-                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="w-1 rounded-full self-stretch shrink-0 bg-emerald-600 dark:bg-emerald-400"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <ChefHat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                <span className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                                  {ingSummary}
+                                </span>
+                              </div>
+                              <span className="block text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {ing.startTime || '12:15'}
+                              </span>
+                            </div>
                           </button>
                           <button
                             type="button"
@@ -1704,23 +1756,25 @@ export function DayPlannerView({
                       return (
                         <div
                           key={`7day_rem_${rem.id}`}
-                          className="flex items-center justify-between gap-2 py-0.5"
+                          className="flex items-center justify-between gap-2"
                         >
                           <button
                             type="button"
                             onClick={() => onNavigate('calendar', { dateISO: group.iso })}
-                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                            className="flex items-stretch gap-2.5 min-w-0 flex-1 text-left group"
                           >
                             <span
                               aria-hidden="true"
-                              className="w-2 h-2 rounded-full shrink-0 bg-amber-500 dark:bg-amber-400"
+                              className="w-1 rounded-full self-stretch shrink-0 bg-amber-500 dark:bg-amber-400"
                             />
-                            <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums w-14 sm:w-16 shrink-0">
-                              All day
-                            </span>
-                            <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
-                              {assignedNames ? `${assignedNames} · ${rem.title}` : rem.title}
-                            </span>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <span className="block text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                                {assignedNames ? `${assignedNames} · ${rem.title}` : rem.title}
+                              </span>
+                              <span className="block text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                All day
+                              </span>
+                            </div>
                           </button>
                           <button
                             type="button"
@@ -1762,7 +1816,13 @@ export function DayPlannerView({
 
           <button
             type="button"
-            onClick={() => onEditEvent(glance.nextHealth!.event)}
+            onClick={() =>
+              onNavigate('hospital', {
+                dateISO: glance.nextHealth!.startDate,
+                memberId: glance.nextHealth!.event.memberIds[0],
+                eventId: glance.nextHealth!.event.id,
+              })
+            }
             className="p-4 sm:p-5 flex items-center justify-between gap-3 w-full text-left group hover:bg-[#FAF7EE]/50 dark:hover:bg-[#111A2B]/40 transition-colors"
           >
             <div className="min-w-0 flex-1 space-y-1">

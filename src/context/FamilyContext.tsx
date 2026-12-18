@@ -1824,40 +1824,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Enter a valid invite code (8–24 letters and numbers).');
       }
 
-      const extractStepError = (error: unknown): { code: string; message: string } => {
-        const directCode =
-          typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code
-            ? String((error as { code?: unknown }).code)
-            : '';
-        let message = error instanceof Error ? error.message : String(error);
-        if (message.startsWith('{') && message.endsWith('}')) {
-          try {
-            const parsed = JSON.parse(message) as { error?: unknown };
-            if (typeof parsed?.error === 'string' && parsed.error.trim()) {
-              message = parsed.error.trim();
-            }
-          } catch {
-            // keep original message
-          }
-        }
-        return {
-          code: directCode || 'unknown',
-          message,
-        };
-      };
-
-      let invite: { code: string; householdId: string; householdName: string } | null = null;
-      try {
-        invite = await lookupInvite(code);
-      } catch (error) {
-        const { code: errCode, message: errMsg } = extractStepError(error);
-        const stepErr = new Error(
-          `Step 0 (lookupInvite(${code})) failed | code: ${errCode} | message: ${errMsg}`
-        ) as Error & { code?: string };
-        stepErr.code = errCode;
-        throw stepErr;
-      }
-
+      const invite = await lookupInvite(code);
       if (!invite || !invite.householdId) {
         throw new Error('Invite code not found. Double-check with your household owner.');
       }
@@ -1876,18 +1843,15 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         try {
           return await getDocFromServer(ref);
         } catch (readErr) {
-          const { code: readCode, message: readMsg } = extractStepError(readErr);
-          if (readCode === 'unavailable' || readMsg.toLowerCase().includes('offline')) {
-            return await getDoc(ref).catch((cacheErr) => {
-              const { code: cCode, message: cMsg } = extractStepError(cacheErr);
-              throw new Error(
-                `Step 1 pre-check failed — getDoc(${colRoot}/${hid}) offline/failed | code: ${cCode} | message: ${cMsg}`
-              );
-            });
+          const readCode =
+            typeof readErr === 'object' && readErr !== null && 'code' in readErr
+              ? String((readErr as { code?: unknown }).code || '')
+              : '';
+          const readMsg = readErr instanceof Error ? readErr.message.toLowerCase() : '';
+          if (readCode === 'unavailable' || readMsg.includes('offline')) {
+            return await getDoc(ref);
           }
-          throw new Error(
-            `Step 1 pre-check failed — getDocFromServer(${colRoot}/${hid}) threw | code: ${readCode} | message: ${readMsg}`
-          );
+          handleFirestoreError(readErr, OperationType.GET, `${colRoot}/${hid}`);
         }
       };
 
@@ -1912,7 +1876,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             existingFamilySnap = legacyHouseholdSnap;
           } else {
             throw new Error(
-              `Step 1 pre-check confirmed — neither families/${invite.householdId} nor households/${invite.householdId} exists on server (invite ${code} points to a deleted household; ask the household owner to copy or regenerate the current invite code in Family & Settings).`
+              'That invite code points to a household that no longer exists. Ask the household owner for a fresh code.'
             );
           }
         }
@@ -1929,7 +1893,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       const normalizedJoinEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
 
-      // Step 2 first: setDoc({root}/{householdId}/access/{uid}) — verified directly via invite code proof or owner role
+      // Create access/{uid} first so invite proof or owner role is verified directly
       if (!resolvedAccessSnap || !resolvedAccessSnap.exists()) {
         try {
           await setDoc(resolvedAccessRef, {
@@ -1941,17 +1905,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             createdAt: serverTimestamp(),
           });
         } catch (error) {
-          const { code: errCode, message: errMsg } = extractStepError(error);
-          console.error('joinHousehold Step 2 (access) failed:', { path: `${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid}`, code: errCode, message: errMsg, error });
-          const stepErr = new Error(
-            `Step 2 (setDoc(${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid})) failed | code: ${errCode} | message: ${errMsg}`
-          ) as Error & { code?: string };
-          stepErr.code = errCode;
-          throw stepErr;
+          handleFirestoreError(error, OperationType.CREATE, `${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid}`);
         }
       }
 
-      // Step 1: updateDoc({root}/{householdId}) (adding memberUids now that access/{uid} also exists)
+      // Add user UID to household memberUids now that access/{uid} exists
       if (!alreadyInMemberUids) {
         try {
           await updateDoc(resolvedFamilyRef, {
@@ -1959,21 +1917,14 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             updatedAt: now,
           });
         } catch (error) {
-          const { code: errCode, message: errMsg } = extractStepError(error);
-          const famDiag = `keys=[${Object.keys(famData).sort().join(',')}] memberUidsLen=${existingMemberUids.length} memberEmailsType=${Array.isArray(famData.memberEmails) ? `list(${famData.memberEmails.length})` : typeof famData.memberEmails}`;
-          console.error('joinHousehold Step 1 (memberUids) failed:', { path: `${resolvedRoot}/${resolvedHouseholdId}`, code: errCode, message: errMsg, famDiag, error });
-          const stepErr = new Error(
-            `Step 1 (updateDoc(${resolvedRoot}/${resolvedHouseholdId})) failed | code: ${errCode} | message: ${errMsg} | ${famDiag}`
-          ) as Error & { code?: string };
-          stepErr.code = errCode;
-          throw stepErr;
+          handleFirestoreError(error, OperationType.UPDATE, `${resolvedRoot}/${resolvedHouseholdId}`);
         }
       }
 
-      // Step 3: updateDoc/setDoc(users/{uid})
-      const step3Op = existingUserSnap && existingUserSnap.exists() ? 'updateDoc' : 'setDoc';
+      // Persist active household pointer on users/{uid}
+      const userExists = Boolean(existingUserSnap && existingUserSnap.exists());
       try {
-        if (existingUserSnap && existingUserSnap.exists()) {
+        if (userExists) {
           await updateDoc(userRef, {
             householdId: resolvedHouseholdId,
             updatedAt: serverTimestamp(),
@@ -1987,13 +1938,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch (error) {
-        const { code: errCode, message: errMsg } = extractStepError(error);
-        console.error('joinHousehold Step 3 failed:', { path: `users/${user.uid}`, op: step3Op, code: errCode, message: errMsg, error });
-        const stepErr = new Error(
-          `Step 3 (${step3Op}(users/${user.uid})) failed | code: ${errCode} | message: ${errMsg}`
-        ) as Error & { code?: string };
-        stepErr.code = errCode;
-        throw stepErr;
+        handleFirestoreError(error, userExists ? OperationType.UPDATE : OperationType.CREATE, `users/${user.uid}`);
       }
 
       if (normalizedJoinEmail) {

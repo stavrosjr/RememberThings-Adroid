@@ -22,6 +22,7 @@ import {
   parseISODate,
   toISODate,
 } from './dateUtils';
+import { DEFAULT_API_BASE_URL } from './apiClient';
 import { compressImageFileForScan } from './documentScan';
 
 export interface TimetableDayMeta {
@@ -977,11 +978,61 @@ export function generateShareToken(length = 32): string {
   return out.join('');
 }
 
+function isNonPublicOriginUrl(url: URL): boolean {
+  const protocol = url.protocol.toLowerCase();
+  if (protocol !== 'https:' && protocol !== 'http:') return true;
+  const host = url.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.startsWith('ais-dev-')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isUsingFallbackShareOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return isNonPublicOriginUrl(new URL(window.location.href));
+  } catch {
+    return true;
+  }
+}
+
+export function getPublicTimetableShareBaseUrl(): string {
+  const configuredRaw = (
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
+      : undefined
+  )
+    ?.trim()
+    .replace(/\/+$/, '');
+
+  const configured =
+    configuredRaw && /^https?:\/\//i.test(configuredRaw) ? configuredRaw : '';
+
+  if (typeof window !== 'undefined') {
+    try {
+      const current = new URL(window.location.href);
+      if (!isNonPublicOriginUrl(current)) {
+        return current.origin;
+      }
+    } catch {
+      // fall through to configured / default public base URL
+    }
+  }
+
+  return configured || DEFAULT_API_BASE_URL;
+}
+
 export function buildTimetableShareUrl(token: string): string {
-  if (typeof window === 'undefined') return `?timetable=${encodeURIComponent(token)}`;
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = '';
+  const base = getPublicTimetableShareBaseUrl().replace(/\/+$/, '');
+  const url = new URL(`${base}/`);
   url.searchParams.set('timetable', token);
   return url.toString();
 }
