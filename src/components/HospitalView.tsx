@@ -34,7 +34,7 @@ import {
   sortLettersByDate,
   type LetterSearchMatch,
 } from '../utils/letterUtils';
-import { MemberAvatar, MemberAvatarSelector, MemberAvatarStack } from './MemberAvatar';
+import { MemberAvatarSelector, MemberAvatarStack } from './MemberAvatar';
 import { PageHeader } from './PageHeader';
 
 interface HospitalViewProps {
@@ -315,10 +315,6 @@ export function HospitalView({
       : letter.appointmentDate
         ? `Appt ${formatShortDate(letter.appointmentDate)}`
         : 'No date set';
-    const patientClean = (letter.patientName || '').trim().toLowerCase();
-    const matchedPatient = patientClean
-      ? profiles.find((p) => p.name.trim().toLowerCase() === patientClean)
-      : undefined;
     return (
       <button
         key={letter.id}
@@ -338,26 +334,12 @@ export function HospitalView({
             <FileText className="w-7 h-7 sm:w-8 sm:h-8 text-stone-400" />
           )}
         </div>
-        <div className="p-3 sm:p-3.5 flex items-start gap-2.5 flex-1 min-w-0">
-          {matchedPatient && (
-            <MemberAvatar
-              profile={matchedPatient}
-              size="md"
-              ariaHidden={false}
-              title={matchedPatient.name}
-              className="mt-0.5 shrink-0"
-            />
-          )}
-          <div className="space-y-0.5 sm:space-y-1 flex-1 min-w-0">
-            <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400 tabular-nums truncate">
-              {[
-                dateLabel,
-                LETTER_CATEGORY_LABELS[category],
-                !matchedPatient ? letter.patientName : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </div>
+        <div className="p-3 sm:p-3.5 space-y-0.5 sm:space-y-1 flex-1 min-w-0">
+          <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400 tabular-nums truncate">
+            {[dateLabel, LETTER_CATEGORY_LABELS[category], letter.patientName]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
             <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 line-clamp-1 sm:line-clamp-2 group-hover:text-brand-700 dark:group-hover:text-gold-400 transition-colors">
               {letter.title}
             </p>
@@ -387,7 +369,6 @@ export function HospitalView({
                 <ArrowRight className="w-3 h-3" />
               </span>
             </div>
-          </div>
         </div>
       </button>
     );

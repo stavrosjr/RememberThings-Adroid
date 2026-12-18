@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.25.0';
+export const APP_VERSION = '1.26.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,17 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.26.0',
+    changeType: 'minor',
+    date: '18 Dec 2026',
+    title: 'Offline-first support, local OCR caching & hospital member picker',
+    items: [
+      'Opened straight into your last household from local cache when offline, removed external font requests, and made offline/slow-network saves complete immediately with automatic reconnect sync.',
+      'Added cached hospital letter counts and a "Download all letters for offline" button with progress and cancel controls in Settings, bundled local OCR runtime assets for offline reading, and added clear offline notices for online-only actions.',
+      'Removed circular member avatars from archived Hospital letter cards while keeping patient names visible, and added a quick-tap family member button selector when adding/scanning letters that persists through OCR.',
+    ],
+  },
   {
     version: '1.25.0',
     changeType: 'minor',

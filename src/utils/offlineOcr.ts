@@ -47,9 +47,35 @@ let sharedWorkerPromise: Promise<Worker> | null = null;
 let workerQueue: Promise<unknown> = Promise.resolve();
 let activeProgressCallback: ((info: OfflineOcrProgress) => void) | null = null;
 
+function normalizeOfflineOcrInitError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('quota') || lower.includes('storage') || lower.includes('disk full')) {
+    return new Error(
+      'Device storage is full — free up a little space so offline English OCR can be saved.'
+    );
+  }
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (
+    isOffline ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    lower.includes('traineddata')
+  ) {
+    return new Error(
+      'Offline OCR needs a one-time internet connection to download English reading data. You can still save this letter and type the details manually.'
+    );
+  }
+  return err instanceof Error ? err : new Error(raw || 'Could not start offline text reader.');
+}
+
 async function getSharedWorker(): Promise<Worker> {
   if (!sharedWorkerPromise) {
     sharedWorkerPromise = createWorker('eng', 1, {
+      workerPath: '/ocr/worker.min.js',
+      corePath: '/ocr/tesseract-core-lstm.wasm.js',
+      cacheMethod: 'write',
       logger: (msg) => {
         if (activeProgressCallback && typeof msg.progress === 'number') {
           activeProgressCallback({
@@ -60,7 +86,7 @@ async function getSharedWorker(): Promise<Worker> {
       },
     }).catch((err) => {
       sharedWorkerPromise = null;
-      throw err;
+      throw normalizeOfflineOcrInitError(err);
     });
   }
   return sharedWorkerPromise;

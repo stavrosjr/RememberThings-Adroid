@@ -190,9 +190,15 @@ function scheduleOnlineConnectionCheck(): void {
   );
 }
 
-export async function testConnection(): Promise<void> {
+export function isClientCurrentlyOffline(): boolean {
   const nativeConn = getCachedNativeNetworkConnected();
-  if (nativeConn === false || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+  if (nativeConn === false) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return false;
+}
+
+export async function testConnection(): Promise<void> {
+  if (isClientCurrentlyOffline()) {
     scheduleOnlineConnectionCheck();
     return;
   }

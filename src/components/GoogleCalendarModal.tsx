@@ -33,6 +33,7 @@ import {
   isSafeHttpUrl,
 } from '../utils/dateUtils';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 
 interface GoogleCalendarModalProps {
   open: boolean;
@@ -95,6 +96,7 @@ export function GoogleCalendarModal({
   // Mandatory explicit confirmation modal for every mutating/destructive Google API call
   const [pendingAction, setPendingAction] = useState<PendingGoogleAction | null>(null);
   const [executingAction, setExecutingAction] = useState(false);
+  const isOnline = useOnlineStatus();
 
   const todayISO = getTodayISO();
 
@@ -266,6 +268,10 @@ export function GoogleCalendarModal({
   if (!open) return null;
 
   const handleConnect = async () => {
+    if (!isOnline) {
+      setError('Internet connection is required to connect or sync Google Calendar.');
+      return;
+    }
     setConnecting(true);
     setError('');
     try {
@@ -462,6 +468,13 @@ export function GoogleCalendarModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {!isOnline && (
+            <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>Google Calendar sync requires an internet connection. Your local family calendar stays available offline.</span>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -485,7 +498,7 @@ export function GoogleCalendarModal({
               <div className="pt-1 flex justify-center">
                 <GoogleSignInButton
                   onClick={() => void handleConnect()}
-                  disabled={connecting}
+                  disabled={connecting || !isOnline}
                   label={connecting ? 'Connecting...' : 'Sign in with Google'}
                 />
               </div>

@@ -2805,8 +2805,13 @@ export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetable
                             hideTeachers: draftHideTeachers,
                             hideSchool: draftHideSchool,
                           });
-                        } catch {
-                          // handled by context
+                        } catch (err) {
+                          showToast(
+                            err instanceof Error
+                              ? err.message
+                              : 'Internet connection is required to create a timetable share link.',
+                            'error'
+                          );
                         } finally {
                           setShareBusy(false);
                         }

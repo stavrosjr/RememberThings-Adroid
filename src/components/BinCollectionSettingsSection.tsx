@@ -16,6 +16,7 @@ import {
   projectBridgendCollections,
 } from '../utils/binCollectionUtils';
 import { formatDayHeading, formatShortDate, getTodayISO } from '../utils/dateUtils';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 
 export function BinCollectionSettingsSection() {
   const {
@@ -26,6 +27,7 @@ export function BinCollectionSettingsSection() {
     updateBinSettings,
     syncBinCollections,
   } = useFamily();
+  const isOnline = useOnlineStatus();
 
   const [propertyIdDraft, setPropertyIdDraft] = useState(
     binSettings.propertyId || DEFAULT_BRIDGEND_PROPERTY_ID
@@ -45,6 +47,10 @@ export function BinCollectionSettingsSection() {
     e.preventDefault();
     setLocalError('');
     setLastLookupMode('propertyId');
+    if (!isOnline) {
+      setLocalError('Internet connection is required to look up Bridgend bin dates.');
+      return;
+    }
     const cleanProp = propertyIdDraft.trim();
     if (!/^[0-9]{6,16}$/.test(cleanProp)) {
       setLocalError('Property ID must be 6–16 digits.');
@@ -62,6 +68,10 @@ export function BinCollectionSettingsSection() {
   const handlePostcodeLookup = async () => {
     setLocalError('');
     setLastLookupMode('postcode');
+    if (!isOnline) {
+      setLocalError('Internet connection is required to look up Bridgend bin dates.');
+      return;
+    }
     const cleanPostcode = postcodeDraft.trim().toUpperCase();
     const cleanHouse = houseDraft.trim();
     if (!cleanPostcode && !cleanHouse) {
@@ -216,7 +226,7 @@ export function BinCollectionSettingsSection() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              disabled={binSyncing}
+              disabled={binSyncing || !isOnline}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-medium text-white bg-brand-700 hover:bg-brand-800 dark:bg-brand-600 dark:hover:bg-brand-500 disabled:opacity-50 rounded-xl transition-colors"
             >
               {binSyncing ? (
@@ -229,7 +239,7 @@ export function BinCollectionSettingsSection() {
 
             <button
               type="button"
-              disabled={binSyncing}
+              disabled={binSyncing || !isOnline}
               onClick={() => void handlePostcodeLookup()}
               className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium text-stone-700 dark:text-stone-200 border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] disabled:opacity-50 rounded-xl transition-colors"
             >
@@ -248,6 +258,11 @@ export function BinCollectionSettingsSection() {
             <ExternalLink className="w-3 h-3" />
           </a>
         </div>
+        {!isOnline && (
+          <p className="text-[11px] text-amber-700 dark:text-amber-300">
+            Offline — showing cached bin dates. Reconnect to run a new Bridgend lookup.
+          </p>
+        )}
       </form>
 
       {/* Ambiguous postcode candidate list */}

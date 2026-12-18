@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -300,7 +300,18 @@ export function PWAInstallSettingsSection() {
  * manages local event/reminder notifications, lead times, quiet hours, and offline cache sync.
  */
 export function DeviceNotificationsSection() {
-  const { household, events, reminders, letters, timetables, profiles, publicBankHolidays, showToast } = useFamily();
+  const {
+    household,
+    events,
+    reminders,
+    letters,
+    timetables,
+    profiles,
+    publicBankHolidays,
+    offlineLetterStats,
+    downloadAllLettersForOffline,
+    showToast,
+  } = useFamily();
   const isOnline = useOnlineStatus();
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => getNotificationPrefs());
   const [permission, setPermission] = useState<
@@ -314,6 +325,19 @@ export function DeviceNotificationsSection() {
   const [sendingBriefingTest, setSendingBriefingTest] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => getLastSyncTimestamp());
   const [queuedItems, setQueuedItems] = useState(() => getOfflineQueue());
+  const [downloadingLetters, setDownloadingLetters] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<{
+    completed: number;
+    total: number;
+    pagesCached: number;
+  } | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      downloadAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     void getNotificationPermissionStatus().then(setPermission);
@@ -405,8 +429,63 @@ export function DeviceNotificationsSection() {
     }
   };
 
+  const handleDownloadAllLetters = async () => {
+    if (!isOnline) {
+      showToast('Connect to the internet first to download letters for offline viewing.', 'error');
+      return;
+    }
+    downloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloadingLetters(true);
+    setDownloadProgress({
+      completed: 0,
+      total: offlineLetterStats?.totalLetters || letters.length,
+      pagesCached: 0,
+    });
+    try {
+      const result = await downloadAllLettersForOffline({
+        signal: controller.signal,
+        onProgress: (p) => setDownloadProgress(p),
+      });
+      if (result.cancelled) {
+        showToast(
+          `Offline download cancelled (${result.completed} of ${result.total} checked).`,
+          'default'
+        );
+      } else if (result.total === 0) {
+        showToast('No saved hospital letters to cache yet.', 'default');
+      } else if (result.failed > 0) {
+        showToast(
+          `Cached ${result.completed - result.failed} of ${result.total} letters (${result.failed} could not be loaded).`,
+          'error'
+        );
+      } else {
+        showToast(
+          `All ${result.total} ${result.total === 1 ? 'letter is' : 'letters are'} ready offline.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not download letters for offline viewing right now.',
+        'error'
+      );
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      setDownloadingLetters(false);
+      setDownloadProgress(null);
+    }
+  };
+
   const region = household?.bankHolidayRegion || 'england-and-wales';
   const cachedHolidaysCount = getCachedBankHolidaysCount(region);
+  const totalKnownLetters = Math.max(offlineLetterStats?.totalLetters ?? 0, letters.length);
+  const cachedFullLetters = Math.min(totalKnownLetters, offlineLetterStats?.fullPagesCachedCount ?? 0);
 
   return (
     <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl p-5 sm:p-6 space-y-4">
@@ -511,6 +590,59 @@ export function DeviceNotificationsSection() {
           />
           <span>Quiet hours (22:00 – 07:00)</span>
         </label>
+      </div>
+
+      <div className="p-3 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-xs sm:text-sm font-medium text-stone-800 dark:text-stone-200">
+            Offline hospital letters
+          </p>
+          <p className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+            {downloadingLetters && downloadProgress
+              ? `Downloading ${downloadProgress.completed} of ${downloadProgress.total} letters${downloadProgress.pagesCached > 0 ? ` (${downloadProgress.pagesCached} extra ${downloadProgress.pagesCached === 1 ? 'page' : 'pages'} cached)` : ''}…`
+              : totalKnownLetters > 0
+                ? `${cachedFullLetters} of ${totalKnownLetters} ${totalKnownLetters === 1 ? 'letter' : 'letters'} ready offline (multi-page copies stay cached once downloaded or opened).`
+                : 'Letter summaries & page 1 cache automatically when you visit Hospital.'}
+          </p>
+          {downloadingLetters && downloadProgress && downloadProgress.total > 0 && (
+            <div className="w-full max-w-xs h-1.5 rounded-full bg-[#ECE6D6] dark:bg-[#223250] overflow-hidden mt-1.5">
+              <div
+                className="h-full bg-brand-700 dark:bg-gold-400 transition-all duration-200"
+                style={{
+                  width: `${Math.min(100, Math.round((downloadProgress.completed / downloadProgress.total) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
+          {!isOnline && !downloadingLetters && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+              Connect to the internet to download remaining multi-page letters.
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {downloadingLetters ? (
+            <button
+              type="button"
+              onClick={() => downloadAbortRef.current?.abort()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
+            >
+              <X className="w-3.5 h-3.5" />
+              Cancel
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!isOnline}
+              onClick={() => void handleDownloadAllLetters()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download all letters for offline
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE6D6] dark:border-[#223250]">

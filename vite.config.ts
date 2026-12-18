@@ -53,10 +53,39 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/ocr/**'],
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ocr\//],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/ocr/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'local-ocr-runtime-cache',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(cdn\.jsdelivr\.net|tessdata\.projectnaptha\.com)\/.*(tesseract|tessdata|traineddata).*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ocr-traineddata-cache',
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^\/api\/bank-holidays/i,
               handler: 'NetworkFirst',
@@ -113,6 +142,63 @@ export default defineConfig(() => {
             }),
           ]
         : []),
+      // Serves (dev) and copies (build) existing tesseract.js worker + LSTM WASM core
+      // under /ocr/ so offline OCR works without external CDN requests on web PWA and APK.
+      {
+        name: 'bundle-local-ocr-assets',
+        configureServer(server) {
+          const ocrFiles: Record<string, { file: string; type: string }> = {
+            '/ocr/worker.min.js': {
+              file: path.resolve(__dirname, 'node_modules/tesseract.js/dist/worker.min.js'),
+              type: 'application/javascript; charset=utf-8',
+            },
+            '/ocr/tesseract-core-lstm.wasm.js': {
+              file: path.resolve(__dirname, 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js'),
+              type: 'application/javascript; charset=utf-8',
+            },
+            '/ocr/tesseract-core-lstm.wasm': {
+              file: path.resolve(__dirname, 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm'),
+              type: 'application/wasm',
+            },
+            '/ocr/tesseract-core-simd-lstm.wasm.js': {
+              file: path.resolve(__dirname, 'node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js'),
+              type: 'application/javascript; charset=utf-8',
+            },
+            '/ocr/tesseract-core-simd-lstm.wasm': {
+              file: path.resolve(__dirname, 'node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm'),
+              type: 'application/wasm',
+            },
+          };
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            const entry = ocrFiles[urlPath];
+            if (entry && fs.existsSync(entry.file)) {
+              res.setHeader('Content-Type', entry.type);
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+              fs.createReadStream(entry.file).pipe(res);
+              return;
+            }
+            next();
+          });
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distOcr = path.resolve(__dirname, 'dist/ocr');
+          const copies: Array<[string, string]> = [
+            ['node_modules/tesseract.js/dist/worker.min.js', 'worker.min.js'],
+            ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'],
+            ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm', 'tesseract-core-lstm.wasm'],
+            ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js'],
+            ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm', 'tesseract-core-simd-lstm.wasm'],
+          ];
+          const existingCopies = copies.filter(([src]) => fs.existsSync(path.resolve(__dirname, src)));
+          if (existingCopies.length === 0) return;
+          fs.mkdirSync(distOcr, { recursive: true });
+          for (const [src, dest] of existingCopies) {
+            fs.copyFileSync(path.resolve(__dirname, src), path.resolve(distOcr, dest));
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

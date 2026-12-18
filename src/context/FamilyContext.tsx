@@ -16,8 +16,10 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   query,
@@ -37,6 +39,7 @@ import {
   googleCalendarProvider,
   googleProvider,
   handleFirestoreError,
+  isClientCurrentlyOffline,
   OperationType,
   setGoogleAccessToken,
 } from '../lib/firebase';
@@ -49,7 +52,19 @@ import {
   syncNativeStatusBar,
 } from '../lib/nativePlatform';
 import { getNotificationPrefs, reconcileLocalNotifications } from '../lib/notifications';
-import { reconcileOnReconnect } from '../lib/offlineSyncQueue';
+import {
+  clearLastHouseholdPointer,
+  commitFirestoreWrite,
+  OFFLINE_SAVED_TOAST,
+  readLastHouseholdPointer,
+  readOfflineLetterStats,
+  reconcileOnReconnect,
+  saveLastHouseholdPointer,
+  saveOfflineLetterStats,
+  setOfflineWriteErrorHandler,
+  shouldShowOfflineSaveToast,
+  type OfflineLetterStats,
+} from '../lib/offlineSyncQueue';
 import {
   LIMITS,
   PATTERNS,
@@ -340,6 +355,11 @@ interface FamilyContextValue {
   toggleReminderPin: (reminder: ReminderNote) => Promise<void>;
   deleteReminder: (reminderId: string) => Promise<void>;
   loadLetters: (force?: boolean) => Promise<void>;
+  offlineLetterStats: OfflineLetterStats | null;
+  downloadAllLettersForOffline: (opts?: {
+    onProgress?: (progress: { completed: number; total: number; pagesCached: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ total: number; completed: number; pagesCached: number; cancelled: boolean; failed: number }>;
   getLetterById: (letterId: string) => Promise<AppointmentLetter | null>;
   getLetterPages: (letterId: string, force?: boolean) => Promise<AppointmentLetterPage[]>;
   appendLetterPages: (
@@ -472,6 +492,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const [letters, setLetters] = useState<AppointmentLetter[]>([]);
   const [lettersLoading, setLettersLoading] = useState(false);
   const [lettersLoaded, setLettersLoaded] = useState(false);
+  const [offlineLetterStats, setOfflineLetterStats] = useState<OfflineLetterStats | null>(null);
   const letterCacheRef = useRef<Map<string, AppointmentLetter>>(new Map());
   const letterPagesCacheRef = useRef<Map<string, AppointmentLetterPage[]>>(new Map());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -647,17 +668,17 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timerId);
   }, [hasHousehold, dataLoading, events, reminders, letters, timetables, profiles, publicBankHolidays]);
 
-  // Reconcile Firestore connection, cached bank holidays, and local notifications when returning online
+  // Surface delayed sync errors for writes originally queued while offline
   useEffect(() => {
-    if (!isNativePlatform()) return;
-    let wasOffline = false;
-    return subscribeNativeNetwork((connected) => {
-      if (!connected) {
-        wasOffline = true;
-        return;
-      }
-      if (!wasOffline) return;
-      wasOffline = false;
+    setOfflineWriteErrorHandler((label, message) => {
+      showToast(`${label}: ${message}`, 'error');
+    });
+    return () => setOfflineWriteErrorHandler(null);
+  }, [showToast]);
+
+  // Reconcile Firestore connection, queued offline writes, cached bank holidays, and local notifications when returning online (web + native)
+  useEffect(() => {
+    const runReconnectSync = () => {
       void reconcileOnReconnect();
       if (hasHousehold) {
         void fetchRegionalBankHolidays(bankHolidayRegion).then((list) => {
@@ -676,7 +697,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           });
         }
       }
-    });
+    };
+
+    if (isNativePlatform()) {
+      let wasOffline = isClientCurrentlyOffline();
+      return subscribeNativeNetwork((connected) => {
+        if (!connected) {
+          wasOffline = true;
+          return;
+        }
+        if (!wasOffline) return;
+        wasOffline = false;
+        runReconnectSync();
+      });
+    }
+
+    window.addEventListener('online', runReconnectSync);
+    return () => window.removeEventListener('online', runReconnectSync);
   }, [hasHousehold, bankHolidayRegion, events, reminders, letters, timetables, profiles, publicBankHolidays]);
 
   // Watch private /users/{uid} pointer for active householdId, with automatic fallback querying of families collection by ownerUid, memberUids, ownerId, or members
@@ -728,12 +765,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     let currentResolvedId = '';
 
     async function getDocPreferServer(ref: ReturnType<typeof doc>) {
+      if (isClientCurrentlyOffline()) {
+        try {
+          return await getDocFromCache(ref);
+        } catch {
+          return await getDoc(ref);
+        }
+      }
       try {
         return await getDocFromServer(ref);
       } catch (err) {
         const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
         if (code.includes('permission')) throw err;
-        return await getDoc(ref);
+        try {
+          return await getDocFromCache(ref);
+        } catch {
+          return await getDoc(ref);
+        }
       }
     }
 
@@ -790,6 +838,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         d.ownerId === userUid ||
         existingMemberUids.includes(userUid);
 
+      if (isClientCurrentlyOffline()) {
+        return true;
+      }
+
       let hasAccessDoc = false;
       try {
         const accessRef = doc(db, rootCol, fid, 'access', userUid);
@@ -804,14 +856,17 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               .slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Member';
           const rawCode = typeof d.inviteCode === 'string' ? d.inviteCode.trim().toUpperCase() : '';
           const joinedViaCode = PATTERNS.INVITE_CODE.test(rawCode) ? rawCode : 'SHARED01';
-          await setDoc(accessRef, {
-            uid: userUid,
-            householdId: fid,
-            displayName,
-            role: isFamilyOwnerUser ? 'owner' : 'member',
-            joinedViaCode,
-            createdAt: serverTimestamp(),
-          });
+          await commitFirestoreWrite(
+            setDoc(accessRef, {
+              uid: userUid,
+              householdId: fid,
+              displayName,
+              role: isFamilyOwnerUser ? 'owner' : 'member',
+              joinedViaCode,
+              createdAt: serverTimestamp(),
+            }),
+            { label: 'Confirm household access', timeoutMs: 3500 }
+          );
           hasAccessDoc = true;
         }
       } catch {
@@ -820,10 +875,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       if (!existingMemberUids.includes(userUid)) {
         try {
-          await updateDoc(doc(db, rootCol, fid), {
-            memberUids: arrayUnion(userUid),
-            updatedAt: serverTimestamp(),
-          });
+          await commitFirestoreWrite(
+            updateDoc(doc(db, rootCol, fid), {
+              memberUids: arrayUnion(userUid),
+              updatedAt: serverTimestamp(),
+            }),
+            { label: 'Link member account', timeoutMs: 3500 }
+          );
           memberLinked = true;
         } catch {
           // Ignore if user cannot update memberUids or offline
@@ -836,10 +894,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           : [];
         if (!existingEmails.includes(userEmail)) {
           try {
-            await updateDoc(doc(db, rootCol, fid), {
-              memberEmails: arrayUnion(userEmail),
-              updatedAt: serverTimestamp(),
-            });
+            await commitFirestoreWrite(
+              updateDoc(doc(db, rootCol, fid), {
+                memberEmails: arrayUnion(userEmail),
+                updatedAt: serverTimestamp(),
+              }),
+              { label: 'Sync household email', timeoutMs: 3500 }
+            );
           } catch {
             // Non-critical if email array update fails
           }
@@ -850,7 +911,22 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     }
 
     async function resolveFamily() {
+      const localPointer = readLastHouseholdPointer(userUid);
       try {
+        // Instant cache-first bootstrap: if we have a saved household pointer and are offline,
+        // open straight into that household without hanging or dropping to onboarding.
+        if (localPointer) {
+          const cachedOffline = isClientCurrentlyOffline();
+          if (cachedOffline) {
+            currentResolvedId = localPointer.householdId;
+            setHouseholdRoot(localPointer.root);
+            setHouseholdId(localPointer.householdId);
+            setHouseholdLoading(false);
+            initialResolveComplete = true;
+            return;
+          }
+        }
+
         let userSnapExists = false;
         try {
           const userSnap = await getDocPreferServer(doc(db, 'users', userUid));
@@ -873,6 +949,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
                     if (cancelled) return;
                     if (ready) {
                       currentResolvedId = fid;
+                      saveLastHouseholdPointer(userUid, fid, found.root);
                       setHouseholdRoot(found.root);
                       setHouseholdId(fid);
                       setHouseholdLoading(false);
@@ -953,6 +1030,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
           if (ready) {
             currentResolvedId = foundId;
+            saveLastHouseholdPointer(userUid, foundId, matchedRoot);
             setHouseholdRoot(matchedRoot);
             setHouseholdId(foundId);
             setHouseholdLoading(false);
@@ -965,7 +1043,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               if (!userSnapExists) {
                 pointerPayload.createdAt = serverTimestamp();
               }
-              await setDoc(doc(db, 'users', userUid), pointerPayload, { merge: true });
+              await commitFirestoreWrite(
+                setDoc(doc(db, 'users', userUid), pointerPayload, { merge: true }),
+                { label: 'Save household pointer', timeoutMs: 3500 }
+              );
             } catch {
               // Ignore user pointer cache write failure
             }
@@ -973,12 +1054,25 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        // If online verification failed transiently on a dead connection but we have a saved local pointer,
+        // stay in the cached household instead of bouncing to onboarding.
+        if (localPointer && !staleHouseholdId && isClientCurrentlyOffline()) {
+          currentResolvedId = localPointer.householdId;
+          setHouseholdRoot(localPointer.root);
+          setHouseholdId(localPointer.householdId);
+          return;
+        }
+
         if (staleHouseholdId) {
           try {
-            await setDoc(
-              doc(db, 'users', userUid),
-              { userId: userUid, householdId: '', updatedAt: serverTimestamp() },
-              { merge: true }
+            clearLastHouseholdPointer(userUid);
+            await commitFirestoreWrite(
+              setDoc(
+                doc(db, 'users', userUid),
+                { userId: userUid, householdId: '', updatedAt: serverTimestamp() },
+                { merge: true }
+              ),
+              { label: 'Clear stale household pointer', timeoutMs: 3500 }
             );
           } catch {
             // Ignore clearing stale pointer
@@ -989,9 +1083,15 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         setHouseholdId('');
       } catch (err) {
         console.error(err);
-        currentResolvedId = '';
-        setHouseholdRoot('families');
-        setHouseholdId('');
+        if (localPointer) {
+          currentResolvedId = localPointer.householdId;
+          setHouseholdRoot(localPointer.root);
+          setHouseholdId(localPointer.householdId);
+        } else {
+          currentResolvedId = '';
+          setHouseholdRoot('families');
+          setHouseholdId('');
+        }
       } finally {
         initialResolveComplete = true;
         if (!cancelled) setHouseholdLoading(false);
@@ -1019,6 +1119,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData);
             if (cancelled || !ready) return;
             currentResolvedId = fid;
+            saveLastHouseholdPointer(userUid, fid, found.root);
             setHouseholdRoot(found.root);
             setHouseholdId(fid);
           } catch {
@@ -1049,6 +1150,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       setBinLookupResult(null);
       setLetters([]);
       setLettersLoaded(false);
+      setOfflineLetterStats(null);
       letterCacheRef.current.clear();
       letterPagesCacheRef.current.clear();
       setDataLoading(false);
@@ -1059,6 +1161,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     if (cachedBins) {
       setBinSchedule(cachedBins);
     }
+
+    const cachedLetterStats = readOfflineLetterStats(householdId);
+    setOfflineLetterStats(cachedLetterStats);
 
     setLetters([]);
     setLettersLoaded(false);
@@ -1568,10 +1673,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
+      const currentUid = auth.currentUser?.uid || '';
       clearGoogleAccessToken();
       setGoogleCalendarConnected(false);
       await signOutNativeGoogle();
       await firebaseSignOut(auth);
+      if (currentUid) clearLastHouseholdPointer(currentUid);
       showToast('Signed out');
     } catch {
       showToast('Could not sign out right now. Please try again.', 'error');
@@ -1665,6 +1772,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await batch.commit();
+        saveLastHouseholdPointer(user.uid, newHouseholdId, 'families');
         setHouseholdRoot('families');
         setHouseholdId(newHouseholdId);
         showToast(`Created ${cleanName}`, 'success');
@@ -1894,6 +2002,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         }).catch(() => {});
       }
+      saveLastHouseholdPointer(user.uid, resolvedHouseholdId, resolvedRoot);
       setHouseholdRoot(resolvedRoot);
       setHouseholdId(resolvedHouseholdId);
       showToast(`Joined ${invite.householdName}`, 'success');
@@ -1919,6 +2028,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     });
     try {
       await batch.commit();
+      clearLastHouseholdPointer(user.uid);
       setHouseholdRoot('families');
       setHouseholdId('');
       showToast('Left household');
@@ -2058,8 +2168,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
       const path = `${householdRoot}/${household.id}`;
       try {
-        await updateDoc(doc(db, path), updates);
-        showToast('Household settings saved', 'success');
+        const res = await commitFirestoreWrite(updateDoc(doc(db, path), updates), {
+          label: 'Household settings',
+          onQueuedOffline: () => {
+            if (shouldShowOfflineSaveToast()) showToast(OFFLINE_SAVED_TOAST, 'default');
+          },
+        });
+        if (!res.queuedOffline) showToast('Household settings saved', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -2573,10 +2688,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         });
       }
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Add member "${cleanName}"`,
+        });
         showToast(
-          birthDate ? `Added ${cleanName} and synced birthday to calendar` : `Added ${cleanName}`,
-          'success'
+          res.queuedOffline
+            ? OFFLINE_SAVED_TOAST
+            : birthDate
+              ? `Added ${cleanName} and synced birthday to calendar`
+              : `Added ${cleanName}`,
+          res.queuedOffline ? 'default' : 'success'
         );
         return pid;
       } catch (error) {
@@ -2610,7 +2731,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const bdayRef = doc(db, `${householdRoot}/${household.id}/events/${bdayId}`);
       try {
         const [existingBday, nextMemberEmails] = await Promise.all([
-          getDoc(bdayRef),
+          isClientCurrentlyOffline()
+            ? getDocFromCache(bdayRef).catch(() => getDoc(bdayRef))
+            : getDoc(bdayRef).catch(() => getDocFromCache(bdayRef)),
           computeUpdatedMemberEmails(household.id, nextProfilesList, removedEmail),
         ]);
         const batch = writeBatch(db);
@@ -2672,10 +2795,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         } else if (existingBday.exists()) {
           batch.delete(bdayRef);
         }
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Update member "${cleanName}"`,
+        });
         showToast(
-          birthDate ? `Updated ${cleanName} and synced birthday` : `Updated ${cleanName}`,
-          'success'
+          res.queuedOffline
+            ? OFFLINE_SAVED_TOAST
+            : birthDate
+              ? `Updated ${cleanName} and synced birthday`
+              : `Updated ${cleanName}`,
+          res.queuedOffline ? 'default' : 'success'
         );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2693,7 +2822,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const nextProfilesList = profiles.filter((p) => p.id !== profileId);
       try {
         const [existingBday, nextMemberEmails] = await Promise.all([
-          getDoc(bdayRef),
+          isClientCurrentlyOffline()
+            ? getDocFromCache(bdayRef).catch(() => getDoc(bdayRef))
+            : getDoc(bdayRef).catch(() => getDocFromCache(bdayRef)),
           computeUpdatedMemberEmails(household.id, nextProfilesList, targetProfile?.email),
         ]);
         const batch = writeBatch(db);
@@ -2713,8 +2844,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             });
           }
         }
-        await batch.commit();
-        showToast('Family member removed');
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Remove member "${targetProfile?.name || 'member'}"`,
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Family member removed');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
@@ -2740,36 +2873,39 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           ? { recurrence: 'yearly' as RecurrenceRule, recurrenceConfig: null }
           : sanitizeRecurrenceForFirestore(input.recurrence, input.recurrenceConfig, startDate);
       try {
-        await setDoc(doc(db, path), {
-          householdId: household.id,
-          title,
-          category: input.category,
-          startDate,
-          endDate,
-          allDay: Boolean(input.allDay),
-          startTime: sanitizeTime(input.startTime, input.allDay),
-          endTime: sanitizeTime(input.endTime, input.allDay),
-          memberIds: sanitizeMemberIds(input.memberIds),
-          location: input.location.trim().slice(0, LIMITS.EVENT_LOCATION_MAX),
-          clinician: input.clinician.trim().slice(0, LIMITS.EVENT_CLINICIAN_MAX),
-          recurrence: rec.recurrence,
-          recurrenceConfig: rec.recurrenceConfig,
-          birthYear: sanitizeBirthYear(input.birthYear),
-          childcareNeeded: Boolean(input.childcareNeeded),
-          checklist: sanitizeChecklist(input.checklist),
-          sourceTag: (input.sourceTag || '').trim().slice(0, LIMITS.EVENT_SOURCE_TAG_MAX),
-          sourceUrl: sanitizeUrl(input.sourceUrl),
-          notes: input.notes.trim().slice(0, LIMITS.EVENT_NOTES_MAX),
-          letterId:
-            input.letterId && PATTERNS.ID.test(input.letterId)
-              ? input.letterId.slice(0, 128)
-              : '',
-          referenceNumber: (input.referenceNumber || '').trim().slice(0, LIMITS.EVENT_REFERENCE_MAX),
-          createdBy: user.uid,
-          createdAt: now,
-          updatedAt: now,
-        });
-        showToast(`Added "${title}"`, 'success');
+        const res = await commitFirestoreWrite(
+          setDoc(doc(db, path), {
+            householdId: household.id,
+            title,
+            category: input.category,
+            startDate,
+            endDate,
+            allDay: Boolean(input.allDay),
+            startTime: sanitizeTime(input.startTime, input.allDay),
+            endTime: sanitizeTime(input.endTime, input.allDay),
+            memberIds: sanitizeMemberIds(input.memberIds),
+            location: input.location.trim().slice(0, LIMITS.EVENT_LOCATION_MAX),
+            clinician: input.clinician.trim().slice(0, LIMITS.EVENT_CLINICIAN_MAX),
+            recurrence: rec.recurrence,
+            recurrenceConfig: rec.recurrenceConfig,
+            birthYear: sanitizeBirthYear(input.birthYear),
+            childcareNeeded: Boolean(input.childcareNeeded),
+            checklist: sanitizeChecklist(input.checklist),
+            sourceTag: (input.sourceTag || '').trim().slice(0, LIMITS.EVENT_SOURCE_TAG_MAX),
+            sourceUrl: sanitizeUrl(input.sourceUrl),
+            notes: input.notes.trim().slice(0, LIMITS.EVENT_NOTES_MAX),
+            letterId:
+              input.letterId && PATTERNS.ID.test(input.letterId)
+                ? input.letterId.slice(0, 128)
+                : '',
+            referenceNumber: (input.referenceNumber || '').trim().slice(0, LIMITS.EVENT_REFERENCE_MAX),
+            createdBy: user.uid,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          { label: `Add "${title}"` }
+        );
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : `Added "${title}"`, res.queuedOffline ? 'default' : 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
@@ -2825,8 +2961,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
       const path = `${householdRoot}/${household.id}/events/${eventId}`;
       try {
-        await updateDoc(doc(db, path), patch);
-        showToast(`Saved "${title}"`, 'success');
+        const res = await commitFirestoreWrite(updateDoc(doc(db, path), patch), {
+          label: `Save "${title}"`,
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : `Saved "${title}"`, res.queuedOffline ? 'default' : 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -2842,15 +2980,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
       const path = `${householdRoot}/${household.id}/events/${event.id}`;
       try {
-        await updateDoc(doc(db, path), {
-          checklist: updated,
-          updatedAt: serverTimestamp(),
-        });
+        await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            checklist: updated,
+            updatedAt: serverTimestamp(),
+          }),
+          {
+            label: `Checklist: ${event.title}`,
+            onQueuedOffline: () => {
+              if (shouldShowOfflineSaveToast()) showToast(OFFLINE_SAVED_TOAST, 'default');
+            },
+          }
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, householdRoot]
+    [household, householdRoot, showToast]
   );
 
   const deleteEvent = useCallback(
@@ -2858,8 +3004,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household) return;
       const path = `${householdRoot}/${household.id}/events/${eventId}`;
       try {
-        await deleteDoc(doc(db, path));
-        showToast('Event deleted');
+        const res = await commitFirestoreWrite(deleteDoc(doc(db, path)), {
+          label: 'Delete event',
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Event deleted');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
@@ -2912,7 +3060,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               updatedAt: now,
             });
           }
-          await batch.commit();
+          const res = await commitFirestoreWrite(batch.commit(), {
+            label: `Import ${chunk.length} holiday dates`,
+          });
+          if (res.queuedOffline && i + CHUNK_SIZE >= valid.length) {
+            showToast(OFFLINE_SAVED_TOAST);
+            return valid.length;
+          }
         }
         showToast(`Imported ${valid.length} ${valid.length === 1 ? 'date' : 'dates'} to your calendar`, 'success');
         return valid.length;
@@ -3574,23 +3728,29 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const path = `${householdRoot}/${household.id}/reminders/${rid}`;
       const now = serverTimestamp();
       try {
-        await setDoc(doc(db, path), {
-          householdId: household.id,
-          title,
-          topic: input.topic,
-          dueDate,
-          pinned: Boolean(input.pinned),
-          completed: Boolean(input.completed),
-          memberIds: sanitizeMemberIds(input.memberIds),
-          notes: input.notes.trim().slice(0, LIMITS.REMINDER_NOTES_MAX),
-          recurrence: rec.recurrence,
-          recurrenceConfig: rec.recurrenceConfig,
-          recurrenceCompleted: 0,
-          createdBy: user.uid,
-          createdAt: now,
-          updatedAt: now,
-        });
-        showToast(input.toastMessage || 'Reminder saved', 'success');
+        const res = await commitFirestoreWrite(
+          setDoc(doc(db, path), {
+            householdId: household.id,
+            title,
+            topic: input.topic,
+            dueDate,
+            pinned: Boolean(input.pinned),
+            completed: Boolean(input.completed),
+            memberIds: sanitizeMemberIds(input.memberIds),
+            notes: input.notes.trim().slice(0, LIMITS.REMINDER_NOTES_MAX),
+            recurrence: rec.recurrence,
+            recurrenceConfig: rec.recurrenceConfig,
+            recurrenceCompleted: 0,
+            createdBy: user.uid,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          { label: `Add reminder "${title}"` }
+        );
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : input.toastMessage || 'Reminder saved',
+          res.queuedOffline ? 'default' : 'success'
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
@@ -3618,20 +3778,26 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             : existing?.recurrenceCompleted ?? 0;
       const path = `${householdRoot}/${household.id}/reminders/${reminderId}`;
       try {
-        await updateDoc(doc(db, path), {
-          title,
-          topic: input.topic,
-          dueDate,
-          pinned: Boolean(input.pinned),
-          completed: Boolean(input.completed),
-          memberIds: sanitizeMemberIds(input.memberIds),
-          notes: input.notes.trim().slice(0, LIMITS.REMINDER_NOTES_MAX),
-          recurrence: rec.recurrence,
-          recurrenceConfig: rec.recurrenceConfig,
-          recurrenceCompleted: nextCompletedCount,
-          updatedAt: serverTimestamp(),
-        });
-        showToast(input.toastMessage || 'Reminder updated', 'success');
+        const res = await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            title,
+            topic: input.topic,
+            dueDate,
+            pinned: Boolean(input.pinned),
+            completed: Boolean(input.completed),
+            memberIds: sanitizeMemberIds(input.memberIds),
+            notes: input.notes.trim().slice(0, LIMITS.REMINDER_NOTES_MAX),
+            recurrence: rec.recurrence,
+            recurrenceConfig: rec.recurrenceConfig,
+            recurrenceCompleted: nextCompletedCount,
+            updatedAt: serverTimestamp(),
+          }),
+          { label: `Update reminder "${title}"` }
+        );
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : input.toastMessage || 'Reminder updated',
+          res.queuedOffline ? 'default' : 'success'
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -3655,28 +3821,42 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             allChildIds
           );
           if (!step.finished) {
-            await updateDoc(doc(db, path), {
-              dueDate: step.nextDueDate,
-              completed: false,
-              recurrenceCompleted: step.nextCompletedCount,
-              updatedAt: serverTimestamp(),
-            });
-            showToast(step.message, 'success');
+            const res = await commitFirestoreWrite(
+              updateDoc(doc(db, path), {
+                dueDate: step.nextDueDate,
+                completed: false,
+                recurrenceCompleted: step.nextCompletedCount,
+                updatedAt: serverTimestamp(),
+              }),
+              { label: `Complete "${reminder.title}"` }
+            );
+            showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : step.message, res.queuedOffline ? 'default' : 'success');
             return;
           }
-          await updateDoc(doc(db, path), {
-            completed: true,
-            recurrenceCompleted: step.nextCompletedCount,
-            updatedAt: serverTimestamp(),
-          });
-          showToast(step.message, 'success');
+          const res = await commitFirestoreWrite(
+            updateDoc(doc(db, path), {
+              completed: true,
+              recurrenceCompleted: step.nextCompletedCount,
+              updatedAt: serverTimestamp(),
+            }),
+            { label: `Complete "${reminder.title}"` }
+          );
+          showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : step.message, res.queuedOffline ? 'default' : 'success');
           return;
         }
 
-        await updateDoc(doc(db, path), {
-          completed: !reminder.completed,
-          updatedAt: serverTimestamp(),
-        });
+        await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            completed: !reminder.completed,
+            updatedAt: serverTimestamp(),
+          }),
+          {
+            label: `Toggle "${reminder.title}"`,
+            onQueuedOffline: () => {
+              if (shouldShowOfflineSaveToast()) showToast(OFFLINE_SAVED_TOAST, 'default');
+            },
+          }
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -3689,15 +3869,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household) return;
       const path = `${householdRoot}/${household.id}/reminders/${reminder.id}`;
       try {
-        await updateDoc(doc(db, path), {
-          pinned: !reminder.pinned,
-          updatedAt: serverTimestamp(),
-        });
+        await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            pinned: !reminder.pinned,
+            updatedAt: serverTimestamp(),
+          }),
+          {
+            label: `Pin "${reminder.title}"`,
+            onQueuedOffline: () => {
+              if (shouldShowOfflineSaveToast()) showToast(OFFLINE_SAVED_TOAST, 'default');
+            },
+          }
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [household, householdRoot]
+    [household, householdRoot, showToast]
   );
 
   const deleteReminder = useCallback(
@@ -3705,8 +3893,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household) return;
       const path = `${householdRoot}/${household.id}/reminders/${reminderId}`;
       try {
-        await deleteDoc(doc(db, path));
-        showToast('Reminder deleted');
+        const res = await commitFirestoreWrite(deleteDoc(doc(db, path)), {
+          label: 'Delete reminder',
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Reminder deleted');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
@@ -3834,16 +4024,39 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
+  const persistLetterOfflineStats = useCallback(
+    (hhId: string, list: AppointmentLetter[]) => {
+      let fullCount = 0;
+      for (const l of list) {
+        if ((l.pageCount || 1) <= 1) {
+          fullCount += 1;
+        } else if (letterPagesCacheRef.current.has(l.id)) {
+          fullCount += 1;
+        }
+      }
+      const next: OfflineLetterStats = {
+        totalLetters: list.length,
+        metadataCachedCount: list.length,
+        fullPagesCachedCount: fullCount,
+        updatedAt: Date.now(),
+      };
+      setOfflineLetterStats(next);
+      saveOfflineLetterStats(hhId, next);
+    },
+    []
+  );
+
   const loadLetters = useCallback(
     async (force = false) => {
       if (!household) return;
       if (lettersLoaded && !force) return;
       setLettersLoading(true);
       const path = `${householdRoot}/${household.id}/letters`;
+      const q = query(collection(db, path), where('householdId', '==', household.id), limit(120));
       try {
-        const snap = await getDocs(
-          query(collection(db, path), where('householdId', '==', household.id), limit(120))
-        );
+        const snap = isClientCurrentlyOffline()
+          ? await getDocsFromCache(q).catch(() => getDocs(q))
+          : await getDocs(q).catch(() => getDocsFromCache(q));
         const list = sortLettersByDate(
           snap.docs.map((d) => mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id))
         );
@@ -3852,13 +4065,18 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         }
         setLetters(list);
         setLettersLoaded(true);
+        persistLetterOfflineStats(household.id, list);
       } catch (error) {
+        if (isClientCurrentlyOffline()) {
+          setLettersLoaded(true);
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, path);
       } finally {
         setLettersLoading(false);
       }
     },
-    [household, householdRoot, lettersLoaded, mapLetterDoc]
+    [household, householdRoot, lettersLoaded, mapLetterDoc, persistLetterOfflineStats]
   );
 
   const getLetterById = useCallback(
@@ -3867,8 +4085,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const cached = letterCacheRef.current.get(letterId);
       if (cached && cached.householdId === household.id) return cached;
       const path = `${householdRoot}/${household.id}/letters/${letterId}`;
+      const ref = doc(db, path);
       try {
-        const snap = await getDoc(doc(db, path));
+        const snap = isClientCurrentlyOffline()
+          ? await getDocFromCache(ref).catch(() => getDoc(ref))
+          : await getDoc(ref).catch(() => getDocFromCache(ref));
         if (!snap.exists()) return null;
         const mapped = mapLetterDoc(snap.id, snap.data() as Record<string, unknown>, household.id);
         letterCacheRef.current.set(mapped.id, mapped);
@@ -3890,27 +4111,90 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         }
       }
       const path = `${householdRoot}/${household.id}/letterPages`;
+      const q = query(
+        collection(db, path),
+        where('householdId', '==', household.id),
+        where('letterId', '==', letterId),
+        limit(LIMITS.LETTER_STORED_PAGES_MAX)
+      );
       try {
-        const snap = await getDocs(
-          query(
-            collection(db, path),
-            where('householdId', '==', household.id),
-            where('letterId', '==', letterId),
-            limit(LIMITS.LETTER_STORED_PAGES_MAX)
-          )
-        );
+        const snap = isClientCurrentlyOffline()
+          ? await getDocsFromCache(q).catch(() => getDocs(q))
+          : await getDocs(q).catch(() => getDocsFromCache(q));
         const mapped = snap.docs
           .map((d) => mapLetterPageDoc(d.id, d.data() as Record<string, unknown>, household.id))
           .filter((p): p is AppointmentLetterPage => p !== null)
           .sort((a, b) => a.pageNumber - b.pageNumber);
         letterPagesCacheRef.current.set(letterId, mapped);
+        if (letters.length > 0) {
+          persistLetterOfflineStats(household.id, letters);
+        }
         return mapped;
       } catch (error) {
+        if (isClientCurrentlyOffline()) return [];
         handleFirestoreError(error, OperationType.LIST, path);
         return [];
       }
     },
-    [household, householdRoot, mapLetterPageDoc]
+    [household, householdRoot, mapLetterPageDoc, letters, persistLetterOfflineStats]
+  );
+
+  const downloadAllLettersForOffline: FamilyContextValue['downloadAllLettersForOffline'] = useCallback(
+    async (opts) => {
+      if (!household) {
+        return { total: 0, completed: 0, pagesCached: 0, cancelled: false, failed: 0 };
+      }
+      if (isClientCurrentlyOffline()) {
+        throw new Error('Connect to the internet first to download letters for offline viewing.');
+      }
+
+      const path = `${householdRoot}/${household.id}/letters`;
+      const snap = await getDocs(
+        query(collection(db, path), where('householdId', '==', household.id), limit(120))
+      );
+      const list = sortLettersByDate(
+        snap.docs.map((d) => mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id))
+      );
+      for (const l of list) {
+        letterCacheRef.current.set(l.id, l);
+      }
+      setLetters(list);
+      setLettersLoaded(true);
+
+      let pagesCached = 0;
+      let completed = 0;
+      let failed = 0;
+      let cancelled = false;
+      const total = list.length;
+
+      opts?.onProgress?.({ completed: 0, total, pagesCached: 0 });
+
+      for (const letter of list) {
+        if (opts?.signal?.aborted) {
+          cancelled = true;
+          break;
+        }
+        if ((letter.pageCount || 1) > 1) {
+          try {
+            const pages = await getLetterPages(letter.id, true);
+            pagesCached += pages.length;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message.toLowerCase() : '';
+            if (msg.includes('quota')) {
+              persistLetterOfflineStats(household.id, list);
+              throw new Error('Device storage is full — clear old cache or free space before downloading more letters.');
+            }
+            failed += 1;
+          }
+        }
+        completed += 1;
+        opts?.onProgress?.({ completed, total, pagesCached });
+      }
+
+      persistLetterOfflineStats(household.id, list);
+      return { total, completed, pagesCached, cancelled, failed };
+    },
+    [household, householdRoot, mapLetterDoc, getLetterPages, persistLetterOfflineStats]
   );
 
   const queueExtraLetterPages = useCallback(
@@ -4025,18 +4309,27 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       );
 
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Save "${title}" & letter`,
+        });
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
         letterPagesCacheRef.current.set(lid, savedExtraPages);
-        setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
-        showToast(`Saved "${title}" with scanned letter`, 'success');
+        setLetters((prev) => {
+          const next = sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]);
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : `Saved "${title}" with scanned letter`,
+          res.queuedOffline ? 'default' : 'success'
+        );
         return { eventId: eid, letterId: lid };
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, householdRoot, queueExtraLetterPages, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, persistLetterOfflineStats, showToast]
   );
 
   const attachLetterToEvent = useCallback(
@@ -4077,18 +4370,27 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       batch.update(doc(db, householdRoot, household.id, 'events', eventId), eventPatch);
 
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: 'Attach letter to appointment',
+        });
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
         letterPagesCacheRef.current.set(lid, savedExtraPages);
-        setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
-        showToast('Attached scanned letter to appointment', 'success');
+        setLetters((prev) => {
+          const next = sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]);
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Attached scanned letter to appointment',
+          res.queuedOffline ? 'default' : 'success'
+        );
         return lid;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, householdRoot, queueExtraLetterPages, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, persistLetterOfflineStats, showToast]
   );
 
   const saveLetterOnly = useCallback(
@@ -4119,18 +4421,27 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         now
       );
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Archive "${letterCore.title}"`,
+        });
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
         letterPagesCacheRef.current.set(lid, savedExtraPages);
-        setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
-        showToast('Saved letter copy to archive', 'success');
+        setLetters((prev) => {
+          const next = sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]);
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Saved letter copy to archive',
+          res.queuedOffline ? 'default' : 'success'
+        );
         return lid;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
-    [user, household, householdRoot, queueExtraLetterPages, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, persistLetterOfflineStats, showToast]
   );
 
   const appendLetterPages = useCallback(
@@ -4193,7 +4504,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       });
 
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Add pages to "${existing.title}"`,
+        });
         const updatedLetter: AppointmentLetter = {
           ...existing,
           pageCount: newPageCount,
@@ -4201,16 +4514,20 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         };
         letterCacheRef.current.set(letterId, updatedLetter);
         letterPagesCacheRef.current.set(letterId, allPages);
-        setLetters((prev) =>
-          sortLettersByDate(
+        setLetters((prev) => {
+          const next = sortLettersByDate(
             prev.some((x) => x.id === letterId)
               ? prev.map((x) => (x.id === letterId ? updatedLetter : x))
               : [updatedLetter, ...prev]
-          )
-        );
+          );
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
         showToast(
-          `Added ${newlyCreated.length} ${newlyCreated.length === 1 ? 'page' : 'pages'} to letter`,
-          'success'
+          res.queuedOffline
+            ? OFFLINE_SAVED_TOAST
+            : `Added ${newlyCreated.length} ${newlyCreated.length === 1 ? 'page' : 'pages'} to letter`,
+          res.queuedOffline ? 'default' : 'success'
         );
         return { pages: allPages, letter: updatedLetter };
       } catch (error) {
@@ -4218,7 +4535,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
     },
-    [user, household, householdRoot, letters, getLetterById, getLetterPages, queueExtraLetterPages, showToast]
+    [user, household, householdRoot, letters, getLetterById, getLetterPages, queueExtraLetterPages, persistLetterOfflineStats, showToast]
   );
 
   const removeLetterPage = useCallback(
@@ -4264,28 +4581,32 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       });
 
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: `Remove page from "${existing.title}"`,
+        });
         const updatedLetter: AppointmentLetter = {
           ...existing,
           pageCount: nextPageCount,
         };
         letterCacheRef.current.set(letterId, updatedLetter);
         letterPagesCacheRef.current.set(letterId, remaining);
-        setLetters((prev) =>
-          sortLettersByDate(
+        setLetters((prev) => {
+          const next = sortLettersByDate(
             prev.some((x) => x.id === letterId)
               ? prev.map((x) => (x.id === letterId ? updatedLetter : x))
               : prev
-          )
-        );
-        showToast('Removed page from letter');
+          );
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Removed page from letter');
         return { pages: remaining, letter: updatedLetter };
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, parentPath);
         return null;
       }
     },
-    [user, household, householdRoot, letters, getLetterById, getLetterPages, showToast]
+    [user, household, householdRoot, letters, getLetterById, getLetterPages, persistLetterOfflineStats, showToast]
   );
 
   const updateLetter = useCallback(
@@ -4325,7 +4646,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
       const path = `${householdRoot}/${household.id}/letters/${letterId}`;
       try {
-        await updateDoc(doc(db, path), updateFields);
+        const res = await commitFirestoreWrite(updateDoc(doc(db, path), updateFields), {
+          label: `Update "${cleanTitle}"`,
+        });
         const updated: AppointmentLetter = {
           ...existing,
           title: updateFields.title,
@@ -4347,7 +4670,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               : [updated, ...prev]
           )
         );
-        showToast('Letter details updated', 'success');
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Letter details updated',
+          res.queuedOffline ? 'default' : 'success'
+        );
         return updated;
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
@@ -4362,14 +4688,15 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const batch = writeBatch(db);
       batch.delete(doc(db, householdRoot, household.id, 'letters', letterId));
       try {
-        const pagesSnap = await getDocs(
-          query(
-            collection(db, `${householdRoot}/${household.id}/letterPages`),
-            where('householdId', '==', household.id),
-            where('letterId', '==', letterId),
-            limit(LIMITS.LETTER_STORED_PAGES_MAX)
-          )
+        const pagesQuery = query(
+          collection(db, `${householdRoot}/${household.id}/letterPages`),
+          where('householdId', '==', household.id),
+          where('letterId', '==', letterId),
+          limit(LIMITS.LETTER_STORED_PAGES_MAX)
         );
+        const pagesSnap = isClientCurrentlyOffline()
+          ? await getDocsFromCache(pagesQuery).catch(() => getDocs(pagesQuery))
+          : await getDocs(pagesQuery).catch(() => getDocsFromCache(pagesQuery));
         for (const pDoc of pagesSnap.docs) {
           batch.delete(pDoc.ref);
         }
@@ -4387,16 +4714,22 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         });
       }
       try {
-        await batch.commit();
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: 'Delete scanned letter',
+        });
         letterCacheRef.current.delete(letterId);
         letterPagesCacheRef.current.delete(letterId);
-        setLetters((prev) => prev.filter((l) => l.id !== letterId));
-        showToast('Scanned letter deleted');
+        setLetters((prev) => {
+          const next = prev.filter((l) => l.id !== letterId);
+          persistLetterOfflineStats(household.id, next);
+          return next;
+        });
+        showToast(res.queuedOffline ? OFFLINE_SAVED_TOAST : 'Scanned letter deleted');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `${householdRoot}/${household.id}/letters/${letterId}`);
       }
     },
-    [household, householdRoot, events, showToast]
+    [household, householdRoot, events, persistLetterOfflineStats, showToast]
   );
 
   const buildSanitizedTimetableCore = useCallback(
@@ -4447,14 +4780,20 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const now = serverTimestamp();
       const path = `${householdRoot}/${household.id}/timetables/${tid}`;
       try {
-        await setDoc(doc(db, path), {
-          householdId: household.id,
-          ...core,
-          createdBy: user.uid,
-          createdAt: now,
-          updatedAt: now,
-        });
-        showToast(input.toastMessage || 'Timetable saved', 'success');
+        const res = await commitFirestoreWrite(
+          setDoc(doc(db, path), {
+            householdId: household.id,
+            ...core,
+            createdBy: user.uid,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          { label: `Save timetable "${core.label || 'Timetable'}"` }
+        );
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : input.toastMessage || 'Timetable saved',
+          res.queuedOffline ? 'default' : 'success'
+        );
         return tid;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
@@ -4528,24 +4867,33 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
-        await updateDoc(doc(db, path), {
-          ...core,
-          updatedAt: serverTimestamp(),
-        });
+        const res = await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            ...core,
+            updatedAt: serverTimestamp(),
+          }),
+          { label: `Update timetable "${core.label || 'Timetable'}"` }
+        );
         // Keep active read-only child share snapshot silently synced
         if (existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)) {
           const shareFields = buildShareSnapshotFields(core, {
             hideTeachers: Boolean(existing.shareHideTeachers),
             hideSchool: Boolean(existing.shareHideSchool),
           });
-          await updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
-            ...shareFields,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {
+          await commitFirestoreWrite(
+            updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
+              ...shareFields,
+              updatedAt: serverTimestamp(),
+            }),
+            { id: `share-sync-${existing.shareToken}`, label: 'Sync timetable share link' }
+          ).catch(() => {
             // Do not block parent edits if a stale share doc was already removed
           });
         }
-        showToast(input.toastMessage || 'Timetable updated', 'success');
+        showToast(
+          res.queuedOffline ? OFFLINE_SAVED_TOAST : input.toastMessage || 'Timetable updated',
+          res.queuedOffline ? 'default' : 'success'
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
         throw error;
@@ -4574,26 +4922,36 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
-        await updateDoc(doc(db, path), {
-          anchorMonday,
-          anchorWeek,
-          skipHolidayWeeks,
-          showOnMyDay: Boolean(patch.showOnMyDay),
-          updatedAt: serverTimestamp(),
-        });
+        const res = await commitFirestoreWrite(
+          updateDoc(doc(db, path), {
+            anchorMonday,
+            anchorWeek,
+            skipHolidayWeeks,
+            showOnMyDay: Boolean(patch.showOnMyDay),
+            updatedAt: serverTimestamp(),
+          }),
+          { label: 'Update timetable schedule' }
+        );
         if (existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)) {
           const holidayMondays = skipHolidayWeeks
             ? extractFullHolidayMondays(events, existing.childId, getTodayISO())
             : [];
-          await updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
-            anchorMonday,
-            anchorWeek,
-            skipHolidayWeeks,
-            holidayMondays,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+          await commitFirestoreWrite(
+            updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
+              anchorMonday,
+              anchorWeek,
+              skipHolidayWeeks,
+              holidayMondays,
+              updatedAt: serverTimestamp(),
+            }),
+            { id: `share-cal-${existing.shareToken}`, label: 'Sync timetable share link' }
+          ).catch(() => {});
         }
-        if (toastMessage) showToast(toastMessage, 'success');
+        if (res.queuedOffline) {
+          showToast(OFFLINE_SAVED_TOAST);
+        } else if (toastMessage) {
+          showToast(toastMessage, 'success');
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, path);
         throw error;
@@ -4612,13 +4970,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         batch.delete(doc(db, path));
         if (existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)) {
           const shareRef = doc(db, `timetableShares/${existing.shareToken}`);
-          const shareSnap = await getDoc(shareRef).catch(() => null);
+          const shareSnap = isClientCurrentlyOffline()
+            ? await getDocFromCache(shareRef).catch(() => null)
+            : await getDoc(shareRef).catch(() => getDocFromCache(shareRef).catch(() => null));
           if (shareSnap?.exists()) {
             batch.delete(shareRef);
           }
         }
-        await batch.commit();
-        showToast(childName ? `Removed ${childName}'s timetable` : 'Timetable removed');
+        const res = await commitFirestoreWrite(batch.commit(), {
+          label: childName ? `Remove ${childName}'s timetable` : 'Remove timetable',
+        });
+        showToast(
+          res.queuedOffline
+            ? OFFLINE_SAVED_TOAST
+            : childName
+              ? `Removed ${childName}'s timetable`
+              : 'Timetable removed'
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
@@ -4633,6 +5001,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     ): Promise<string> => {
       if (!user || !household || !PATTERNS.ID.test(timetableId)) {
         throw new Error('Sign in before sharing a timetable.');
+      }
+      if (isClientCurrentlyOffline()) {
+        throw new Error('Internet connection is required to create or update a timetable share link.');
       }
       const existing = timetables.find((t) => t.id === timetableId);
       if (!existing) throw new Error('Timetable not found.');
@@ -4952,6 +5323,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderPin,
       deleteReminder,
       loadLetters,
+      offlineLetterStats,
+      downloadAllLettersForOffline,
       getLetterById,
       getLetterPages,
       appendLetterPages,
@@ -5032,6 +5405,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderPin,
       deleteReminder,
       loadLetters,
+      offlineLetterStats,
+      downloadAllLettersForOffline,
       getLetterById,
       getLetterPages,
       appendLetterPages,

@@ -18,7 +18,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useFamily } from '../context/FamilyContext';
-import { isSelectablePillRole } from '../data/categories';
+import { isSelectablePillRole, resolveMemberColorHex } from '../data/categories';
 import {
   LIMITS,
   type ChecklistItem,
@@ -60,7 +60,6 @@ import {
   resolveLetterMimeType,
 } from '../utils/letterUtils';
 import { DocumentEnhanceStep } from './DocumentEnhanceStep';
-import { MemberAvatarSelector } from './MemberAvatar';
 
 interface ScannerErrorBoundaryProps {
   onReset: () => void;
@@ -244,6 +243,7 @@ export function LetterScannerModal({
   const [endTime, setEndTime] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [patientName, setPatientName] = useState('');
+  const memberSelectedManuallyRef = useRef(false);
   const [hospital, setHospital] = useState('');
   const [department, setDepartment] = useState('');
   const [location, setLocation] = useState('');
@@ -330,6 +330,7 @@ export function LetterScannerModal({
     setEndTime(attachToEvent?.endTime || '');
     setMemberIds(attachToEvent?.memberIds || []);
     setPatientName('');
+    memberSelectedManuallyRef.current = Boolean(attachToEvent?.memberIds?.length);
     setHospital('');
     setDepartment('');
     setLocation(attachToEvent?.location || '');
@@ -456,14 +457,18 @@ export function LetterScannerModal({
         ].filter(Boolean);
         setNotes(notePieces.join('\n').slice(0, LIMITS.EVENT_NOTES_MAX));
 
-        const matchedIds = matchPatientToProfiles(ex.patientName);
-        if (matchedIds.length > 0) setMemberIds(matchedIds);
+        if (!memberSelectedManuallyRef.current) {
+          const matchedIds = matchPatientToProfiles(ex.patientName);
+          if (matchedIds.length > 0) setMemberIds(matchedIds);
+        }
       } else {
         if (!title && ex.title) setTitle(ex.title);
         if (!startDate && ex.startDate) setStartDate(ex.startDate);
       }
 
-      setPatientName(ex.patientName || '');
+      if (!memberSelectedManuallyRef.current) {
+        setPatientName(ex.patientName || '');
+      }
       setHospital(ex.hospital || '');
       setDepartment(ex.department || '');
       if (ex.referenceNumber) setReferenceNumber(ex.referenceNumber);
@@ -793,8 +798,88 @@ export function LetterScannerModal({
 
   const handleTriggerAiFallback = useCallback(async () => {
     if (scanning || pages.length === 0) return;
+    if (isNavigatorOffline()) {
+      setOcrNotice(
+        'AI fallback requires an internet connection. Offline OCR and manual editing stay available.'
+      );
+      return;
+    }
     await runServerOcr(pages, lastPdfFileRef.current);
   }, [pages, runServerOcr, scanning]);
+
+  const selectableMembers = profiles.filter((p) => isSelectablePillRole(p.role));
+
+  const isMemberQuickSelected = (profileId: string, profileName: string) => {
+    if (memberIds.includes(profileId)) return true;
+    const clean = profileName.trim().toLowerCase();
+    return Boolean(clean && patientName.trim().toLowerCase() === clean);
+  };
+
+  const handleQuickMemberSelect = (profileId: string, profileName: string) => {
+    memberSelectedManuallyRef.current = true;
+    const alreadySelected = isMemberQuickSelected(profileId, profileName);
+    if (alreadySelected) {
+      setMemberIds((prev) => prev.filter((id) => id !== profileId));
+      setPatientName((prev) =>
+        prev.trim().toLowerCase() === profileName.trim().toLowerCase() ? '' : prev
+      );
+    } else {
+      setMemberIds([profileId]);
+      setPatientName(profileName);
+    }
+  };
+
+  const renderQuickMemberButtons = (compact = false) => {
+    if (attachToEvent || selectableMembers.length === 0) return null;
+    return (
+      <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+        <div
+          className={`flex items-center ${compact ? 'justify-between' : 'justify-center gap-2'} text-xs`}
+        >
+          <span className="font-medium text-stone-700 dark:text-stone-300">
+            Assign to family member
+          </span>
+          {patientName && compact && (
+            <span className="text-stone-500 dark:text-stone-400 truncate max-w-[50%]">
+              {patientName}
+            </span>
+          )}
+        </div>
+        <div
+          className={`flex flex-wrap gap-2 ${compact ? '' : 'justify-center'}`}
+          role="group"
+          aria-label="Assign letter to family member"
+        >
+          {selectableMembers.map((p) => {
+            const active = isMemberQuickSelected(p.id, p.name);
+            const dotHex = resolveMemberColorHex(p.color);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleQuickMemberSelect(p.id, p.name)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-brand-800 dark:bg-gold-400 text-white dark:text-brand-950 border-brand-800 dark:border-gold-400 shadow-xs'
+                    : 'bg-white dark:bg-[#111A2B] text-stone-700 dark:text-stone-200 border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    active ? 'ring-1 ring-white/70 dark:ring-brand-950/40' : ''
+                  }`}
+                  style={{ backgroundColor: dotHex }}
+                />
+                <span>{p.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const processSelectedFiles = async (
     fileList: FileList | File[],
@@ -1517,6 +1602,8 @@ export function LetterScannerModal({
                 </div>
               )}
 
+              {renderQuickMemberButtons(false)}
+
               <div className="space-y-1.5 text-center">
                 <h3 className="font-display text-xl font-bold text-stone-900 dark:text-stone-100">
                   {scanIntent === 'archive'
@@ -2100,6 +2187,8 @@ export function LetterScannerModal({
                   </div>
                 )}
 
+                {renderQuickMemberButtons(true)}
+
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                   <div className="sm:col-span-7 space-y-1.5">
                     <label htmlFor="scan-title" className="block text-xs font-medium text-stone-700 dark:text-stone-300">
@@ -2180,7 +2269,10 @@ export function LetterScannerModal({
                         type="text"
                         maxLength={LIMITS.LETTER_PATIENT_MAX}
                         value={patientName}
-                        onChange={(e) => setPatientName(e.target.value)}
+                        onChange={(e) => {
+                          memberSelectedManuallyRef.current = true;
+                          setPatientName(e.target.value);
+                        }}
                         placeholder="Patient name"
                         className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
@@ -2228,57 +2320,14 @@ export function LetterScannerModal({
                         type="text"
                         maxLength={LIMITS.LETTER_PATIENT_MAX}
                         value={patientName}
-                        onChange={(e) => setPatientName(e.target.value)}
+                        onChange={(e) => {
+                          memberSelectedManuallyRef.current = true;
+                          setPatientName(e.target.value);
+                        }}
                         placeholder="Patient name"
                         className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
                     </div>
-                  </div>
-                )}
-
-                {!attachToEvent && profiles.some((p) => isSelectablePillRole(p.role)) && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-stone-700 dark:text-stone-300">Who is this for?</span>
-                      {patientName && (
-                        <span className="text-stone-500 dark:text-stone-400">
-                          Patient: {patientName}
-                        </span>
-                      )}
-                    </div>
-                    {(() => {
-                      const selectable = profiles.filter((p) => isSelectablePillRole(p.role));
-                      const activeIds = addToCalendar
-                        ? memberIds
-                        : selectable
-                            .filter((p) =>
-                              patientName.toLowerCase().includes(p.name.trim().toLowerCase())
-                            )
-                            .map((p) => p.id);
-                      return (
-                        <MemberAvatarSelector
-                          profiles={selectable}
-                          selectedIds={activeIds}
-                          size="xl"
-                          ringOffsetClass="ring-offset-white dark:ring-offset-[#152036]"
-                          onToggle={(id) => {
-                            if (addToCalendar) {
-                              setMemberIds((prev) =>
-                                prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                              );
-                            } else {
-                              const prof = selectable.find((p) => p.id === id);
-                              if (!prof) return;
-                              setPatientName((prev) =>
-                                prev.toLowerCase().includes(prof.name.trim().toLowerCase())
-                                  ? ''
-                                  : prof.name
-                              );
-                            }
-                          }}
-                        />
-                      );
-                    })()}
                   </div>
                 )}
 
