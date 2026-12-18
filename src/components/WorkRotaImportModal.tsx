@@ -1051,7 +1051,7 @@ export function WorkRotaImportModal({
                   value={newPersonName}
                   onChange={(e) => setNewPersonName(e.target.value)}
                   maxLength={LIMITS.PROFILE_NAME_MAX}
-                  placeholder="Name (e.g. Sarah)"
+                  placeholder="Member name"
                   className="flex-1 min-w-0 px-3 py-1.5 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg text-stone-900 dark:text-stone-100"
                 />
                 <button

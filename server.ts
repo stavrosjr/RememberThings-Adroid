@@ -105,6 +105,7 @@ interface OCRScanPayload {
   checklist: string[];
   notes: string;
   extractedSummary: string;
+  searchableText?: string;
   confidenceNote: string;
 }
 
@@ -1654,6 +1655,10 @@ const LETTER_OCR_SCHEMA = {
     },
     notes: { type: Type.STRING },
     extractedSummary: { type: Type.STRING },
+    searchableText: {
+      type: Type.STRING,
+      description: 'Plain text transcribed from all pages (prefixed with [Page 1], [Page 2], etc.) for full-text word search, up to 12000 characters.',
+    },
     confidenceNote: { type: Type.STRING },
   },
   required: ['title', 'extractedSummary'],
@@ -2074,6 +2079,621 @@ async function startServer() {
     });
   }));
 
+  // Bridgend County Borough Council Rubbish & Recycling Lookup (default propertyId 100100490265)
+  const BRIDGEND_PORTAL_ORIGIN = 'https://bridgendportal.azurewebsites.net';
+  const DEFAULT_BRIDGEND_PROPERTY_ID = '100100490265';
+  const BRIDGEND_PROPERTY_ID_RE = /^[0-9]{6,16}$/;
+  const BIN_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
+
+  interface BridgendServiceRecord {
+    serviceId: string;
+    name: string;
+    stream: 'recycling' | 'refuse' | 'food' | 'garden' | 'other';
+    schedule: string;
+    lastServiceDate: string; // YYYY-MM-DD or ''
+    nextServiceDate: string; // YYYY-MM-DD or ''
+  }
+
+  interface BridgendCandidateProperty {
+    propertyId: string;
+    address: string;
+  }
+
+  interface BridgendLookupPayload {
+    ok: boolean;
+    status: 'ok' | 'ambiguous' | 'not_found' | 'blocked' | 'changed' | 'error';
+    diagnosticCode: string;
+    message: string;
+    httpStatus?: number;
+    portalUrl: string;
+    propertyId: string;
+    address: string;
+    postcode: string;
+    house: string;
+    fetchedAt: string;
+    cached: boolean;
+    services: BridgendServiceRecord[];
+    candidates: BridgendCandidateProperty[];
+  }
+
+  const bridgendCache = new Map<string, { payload: BridgendLookupPayload; fetchedAtMs: number }>();
+  const binLimiter = createRateLimiter(
+    30,
+    10 * 60 * 1000,
+    'Too many bin collection lookups. Please wait a minute and try again.'
+  );
+
+  function classifyBridgendService(name: string): BridgendServiceRecord['stream'] {
+    const lower = name.toLowerCase();
+    if (/recycl/.test(lower)) return 'recycling';
+    if (/refuse|rubbish|sack|black\s*bag|residual|general\s*waste/.test(lower)) return 'refuse';
+    if (/food/.test(lower)) return 'food';
+    if (/garden|green/.test(lower)) return 'garden';
+    return 'other';
+  }
+
+  function parseBridgendDateCell(rawHtml: string): string {
+    const text = decodeHtmlEntities(rawHtml.replace(/<[^>]+>/g, ' '))
+      .replace(/\b(?:Last|Next)\s+Service\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) return '';
+    return normalizeSourceDate(text);
+  }
+
+  function parseBridgendPropertyHtml(
+    html: string,
+    propertyId: string,
+    portalUrl: string
+  ): BridgendLookupPayload {
+    const fetchedAt = new Date().toISOString();
+    const lowerHtml = html.toLowerCase();
+
+    if (
+      lowerHtml.includes('cf-browser-verification') ||
+      lowerHtml.includes('attention required! | cloudflare') ||
+      lowerHtml.includes('access denied') ||
+      lowerHtml.includes('captcha')
+    ) {
+      return {
+        ok: false,
+        status: 'blocked',
+        diagnosticCode: 'PORTAL_BOT_CHALLENGE',
+        message: 'Bridgend portal presented a security or bot challenge and blocked automated access.',
+        portalUrl,
+        propertyId,
+        address: '',
+        postcode: '',
+        house: '',
+        fetchedAt,
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+
+    if (
+      lowerHtml.includes('property not found') ||
+      lowerHtml.includes('unable to locate') ||
+      lowerHtml.includes('no services found')
+    ) {
+      return {
+        ok: false,
+        status: 'not_found',
+        diagnosticCode: 'PROPERTY_NOT_FOUND',
+        message: `Bridgend portal could not find collection services for property ID ${propertyId}.`,
+        portalUrl,
+        propertyId,
+        address: '',
+        postcode: '',
+        house: '',
+        fetchedAt,
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+
+    const mainMatch = /<div\s+id=["']main["'][^>]*>([\s\S]*?)<footer\b/i.exec(html);
+    const scope = mainMatch ? mainMatch[1] : html;
+
+    const addressMatch = /<p>\s*<strong>([^<]{4,180})<\/strong>\s*<\/p>/i.exec(scope);
+    const address = addressMatch
+      ? decodeHtmlEntities(addressMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 180)
+      : '';
+    const postcodeMatch = address.match(/\b([A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2})\b/i);
+    const postcode = postcodeMatch ? postcodeMatch[1].toUpperCase().replace(/\s+/, ' ') : '';
+
+    const tableMatch = /<table\b[^>]*class=["'][^"']*table[^"']*["'][^>]*>([\s\S]*?)<\/table>/i.exec(scope);
+    if (!tableMatch) {
+      const isHomePage = lowerHtml.includes('find property') && lowerHtml.includes('search_property');
+      return {
+        ok: false,
+        status: isHomePage ? 'not_found' : 'changed',
+        diagnosticCode: isHomePage ? 'REDIRECTED_TO_SEARCH' : 'PORTAL_LAYOUT_CHANGED',
+        message: isHomePage
+          ? `Property ID ${propertyId} redirected back to Bridgend's property search form.`
+          : 'Bridgend portal response did not contain the expected collection table. The portal markup may have changed.',
+        portalUrl,
+        propertyId,
+        address,
+        postcode,
+        house: '',
+        fetchedAt,
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+
+    const services: BridgendServiceRecord[] = [];
+    const tbodyMatch = /<tbody[^>]*>([\s\S]*?)<\/tbody>/i.exec(tableMatch[1]);
+    const rowsHtml = tbodyMatch ? tbodyMatch[1] : tableMatch[1];
+    const rowRe = /<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi;
+    let rowMatch: RegExpExecArray | null;
+
+    while ((rowMatch = rowRe.exec(rowsHtml)) !== null) {
+      const attrs = rowMatch[1] || '';
+      const rowInner = rowMatch[2] || '';
+      if (/<th\b/i.test(rowInner)) continue;
+
+      const serviceIdMatch = /service-id-([0-9]+)/i.exec(attrs);
+      const serviceId = serviceIdMatch ? serviceIdMatch[1] : '';
+
+      const tdServiceMatch = /<td\b[^>]*class=["'][^"']*service-name[^"']*["'][^>]*>([\s\S]*?)<\/td>/i.exec(rowInner);
+      const tdScheduleMatch = /<td\b[^>]*class=["'][^"']*schedule[^"']*["'][^>]*>([\s\S]*?)<\/td>/i.exec(rowInner);
+      const tdLastMatch = /<td\b[^>]*class=["'][^"']*last-service[^"']*["'][^>]*>([\s\S]*?)<\/td>/i.exec(rowInner);
+      const tdNextMatch = /<td\b[^>]*class=["'][^"']*next-service[^"']*["'][^>]*>([\s\S]*?)<\/td>/i.exec(rowInner);
+
+      let name = '';
+      if (tdServiceMatch) {
+        const anchorMatch = /<a\b[^>]*>([\s\S]*?)<\/a>/i.exec(tdServiceMatch[1]);
+        name = decodeHtmlEntities((anchorMatch ? anchorMatch[1] : tdServiceMatch[1]).replace(/<[^>]+>/g, ' '))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 120);
+      }
+
+      if (!name) continue;
+
+      const schedule = tdScheduleMatch
+        ? decodeHtmlEntities(tdScheduleMatch[1].replace(/<[^>]+>/g, ' '))
+            .replace(/\bSchedule\b/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120)
+        : '';
+      const lastServiceDate = tdLastMatch ? parseBridgendDateCell(tdLastMatch[1]) : '';
+      const nextServiceDate = tdNextMatch ? parseBridgendDateCell(tdNextMatch[1]) : '';
+
+      services.push({
+        serviceId,
+        name,
+        stream: classifyBridgendService(name),
+        schedule,
+        lastServiceDate,
+        nextServiceDate,
+      });
+    }
+
+    if (services.length === 0) {
+      return {
+        ok: false,
+        status: 'changed',
+        diagnosticCode: 'NO_SERVICES_PARSED',
+        message: 'Bridgend portal loaded a results table, but no collection rows could be parsed.',
+        portalUrl,
+        propertyId,
+        address,
+        postcode,
+        house: '',
+        fetchedAt,
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+
+    return {
+      ok: true,
+      status: 'ok',
+      diagnosticCode: 'OK',
+      message: address
+        ? `Loaded ${services.length} collection services for ${address}.`
+        : `Loaded ${services.length} collection services from Bridgend portal.`,
+      portalUrl,
+      propertyId,
+      address,
+      postcode,
+      house: '',
+      fetchedAt,
+      cached: false,
+      services,
+      candidates: [],
+    };
+  }
+
+  function parseBridgendCandidateList(htmlFragment: string): BridgendCandidateProperty[] {
+    const out: BridgendCandidateProperty[] = [];
+    const seen = new Set<string>();
+    const linkRe = /<a\b[^>]*href=["']\/property\/([0-9]{6,16})["'][^>]*>([\s\S]*?)(?:<\/a>|<\/li>|$)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(htmlFragment)) !== null && out.length < 150) {
+      const pid = m[1];
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      const addr = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 180);
+      if (addr) {
+        out.push({ propertyId: pid, address: addr });
+      }
+    }
+    return out;
+  }
+
+  function matchHouseCandidate(
+    candidates: BridgendCandidateProperty[],
+    rawHouse: string
+  ): BridgendCandidateProperty | null {
+    const q = rawHouse.trim().toLowerCase();
+    if (!q || candidates.length === 0) return null;
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const exactPrefixRe = new RegExp(`^${escaped}(?:\\b|\\s|,)`, 'i');
+    const prefixMatches = candidates.filter((c) => exactPrefixRe.test(c.address));
+    if (prefixMatches.length === 1) return prefixMatches[0];
+    if (prefixMatches.length > 1) return prefixMatches[0];
+
+    const tokenMatches = candidates.filter((c) => c.address.toLowerCase().includes(q));
+    if (tokenMatches.length === 1) return tokenMatches[0];
+    return null;
+  }
+
+  async function fetchBridgendPropertyById(propertyId: string): Promise<BridgendLookupPayload> {
+    const portalUrl = `${BRIDGEND_PORTAL_ORIGIN}/property/${encodeURIComponent(propertyId)}`;
+    const cached = bridgendCache.get(propertyId);
+    if (cached && Date.now() - cached.fetchedAtMs < BIN_CACHE_TTL_MS && cached.payload.ok) {
+      return { ...cached.payload, cached: true };
+    }
+
+    try {
+      const resp = await fetch(portalUrl, {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-GB,en;q=0.9',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      const finalUrl = resp.url || portalUrl;
+      if (!finalUrl.startsWith(BRIDGEND_PORTAL_ORIGIN)) {
+        return {
+          ok: false,
+          status: 'blocked',
+          diagnosticCode: 'UNEXPECTED_REDIRECT_ORIGIN',
+          message: 'Bridgend portal redirected to an unexpected host.',
+          httpStatus: resp.status,
+          portalUrl,
+          propertyId,
+          address: '',
+          postcode: '',
+          house: '',
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (resp.status === 403 || resp.status === 429) {
+        return {
+          ok: false,
+          status: 'blocked',
+          diagnosticCode: `HTTP_${resp.status}`,
+          message: `Bridgend portal denied or rate-limited the request (HTTP ${resp.status}).`,
+          httpStatus: resp.status,
+          portalUrl,
+          propertyId,
+          address: '',
+          postcode: '',
+          house: '',
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (resp.status === 404) {
+        return {
+          ok: false,
+          status: 'not_found',
+          diagnosticCode: 'HTTP_404',
+          message: `Property ID ${propertyId} was not found on the Bridgend portal (HTTP 404).`,
+          httpStatus: 404,
+          portalUrl,
+          propertyId,
+          address: '',
+          postcode: '',
+          house: '',
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (!resp.ok) {
+        return {
+          ok: false,
+          status: 'error',
+          diagnosticCode: `HTTP_${resp.status}`,
+          message: `Bridgend portal returned HTTP ${resp.status}.`,
+          httpStatus: resp.status,
+          portalUrl,
+          propertyId,
+          address: '',
+          postcode: '',
+          house: '',
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      const html = await readResponseWithCap(resp, MAX_COUNCIL_HTML_BYTES);
+      const parsed = parseBridgendPropertyHtml(html, propertyId, finalUrl);
+      parsed.httpStatus = resp.status;
+      if (parsed.ok) {
+        bridgendCache.set(propertyId, { payload: parsed, fetchedAtMs: Date.now() });
+        if (bridgendCache.size > 60) {
+          const oldest = bridgendCache.keys().next().value;
+          if (oldest) bridgendCache.delete(oldest);
+        }
+      }
+      return parsed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTimeout = /timeout|abort/i.test(msg);
+      return {
+        ok: false,
+        status: 'error',
+        diagnosticCode: isTimeout ? 'PORTAL_TIMEOUT' : 'PORTAL_NETWORK_ERROR',
+        message: isTimeout
+          ? 'Bridgend portal took too long to respond. Showing any cached dates if available.'
+          : `Could not reach Bridgend portal (${msg.slice(0, 120)}).`,
+        portalUrl,
+        propertyId,
+        address: '',
+        postcode: '',
+        house: '',
+        fetchedAt: new Date().toISOString(),
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+  }
+
+  async function searchBridgendByPostcodeOrHouse(
+    postcode: string,
+    house: string
+  ): Promise<BridgendLookupPayload> {
+    const searchQuery = postcode || house;
+    const searchUrl = `${BRIDGEND_PORTAL_ORIGIN}/property/`;
+    try {
+      const formBody = new URLSearchParams({
+        aj: 'true',
+        gac: 'FALSE',
+        search_property: searchQuery,
+      });
+      const resp = await fetch(searchUrl, {
+        method: 'POST',
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          Accept: 'application/json, text/javascript, */*; q=0.01',
+          'X-Requested-With': 'XMLHttpRequest',
+          Referer: `${BRIDGEND_PORTAL_ORIGIN}/`,
+          Origin: BRIDGEND_PORTAL_ORIGIN,
+        },
+        body: formBody.toString(),
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (resp.status === 403 || resp.status === 429) {
+        return {
+          ok: false,
+          status: 'blocked',
+          diagnosticCode: `SEARCH_HTTP_${resp.status}`,
+          message: `Bridgend postcode search was blocked or rate-limited (HTTP ${resp.status}).`,
+          httpStatus: resp.status,
+          portalUrl: searchUrl,
+          propertyId: '',
+          address: '',
+          postcode,
+          house,
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (!resp.ok) {
+        return {
+          ok: false,
+          status: 'error',
+          diagnosticCode: `SEARCH_HTTP_${resp.status}`,
+          message: `Bridgend postcode search returned HTTP ${resp.status}.`,
+          httpStatus: resp.status,
+          portalUrl: searchUrl,
+          propertyId: '',
+          address: '',
+          postcode,
+          house,
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      const rawText = await readResponseWithCap(resp, MAX_COUNCIL_HTML_BYTES);
+      let jsonResp: { status?: string; result?: string; message?: string; errors?: unknown } | null = null;
+      try {
+        jsonResp = JSON.parse(rawText) as { status?: string; result?: string; message?: string; errors?: unknown };
+      } catch {
+        return {
+          ok: false,
+          status: 'changed',
+          diagnosticCode: 'SEARCH_NON_JSON_RESPONSE',
+          message: 'Bridgend postcode lookup returned an unexpected non-JSON response.',
+          httpStatus: resp.status,
+          portalUrl: searchUrl,
+          propertyId: '',
+          address: '',
+          postcode,
+          house,
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (jsonResp?.status === 'REDIRECT' && typeof jsonResp.result === 'string') {
+        const redirMatch = /\/property\/([0-9]{6,16})/.exec(jsonResp.result);
+        if (redirMatch) {
+          const direct = await fetchBridgendPropertyById(redirMatch[1]);
+          return { ...direct, postcode: direct.postcode || postcode, house };
+        }
+      }
+
+      const candidates = typeof jsonResp?.result === 'string' ? parseBridgendCandidateList(jsonResp.result) : [];
+      if (candidates.length === 0) {
+        return {
+          ok: false,
+          status: 'not_found',
+          diagnosticCode: 'NO_MATCHING_ADDRESSES',
+          message: `No Bridgend properties matched "${searchQuery}". Check the postcode or enter your property ID directly.`,
+          httpStatus: resp.status,
+          portalUrl: searchUrl,
+          propertyId: '',
+          address: '',
+          postcode,
+          house,
+          fetchedAt: new Date().toISOString(),
+          cached: false,
+          services: [],
+          candidates: [],
+        };
+      }
+
+      if (candidates.length === 1) {
+        const resolved = await fetchBridgendPropertyById(candidates[0].propertyId);
+        return { ...resolved, postcode: resolved.postcode || postcode, house };
+      }
+
+      if (house) {
+        const matched = matchHouseCandidate(candidates, house);
+        if (matched) {
+          const resolved = await fetchBridgendPropertyById(matched.propertyId);
+          return { ...resolved, postcode: resolved.postcode || postcode, house };
+        }
+      }
+
+      return {
+        ok: false,
+        status: 'ambiguous',
+        diagnosticCode: 'MULTIPLE_ADDRESSES',
+        message: `Found ${candidates.length} addresses for "${searchQuery}". Select your address or enter your house number.`,
+        httpStatus: resp.status,
+        portalUrl: searchUrl,
+        propertyId: '',
+        address: '',
+        postcode,
+        house,
+        fetchedAt: new Date().toISOString(),
+        cached: false,
+        services: [],
+        candidates,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTimeout = /timeout|abort/i.test(msg);
+      return {
+        ok: false,
+        status: 'error',
+        diagnosticCode: isTimeout ? 'SEARCH_TIMEOUT' : 'SEARCH_NETWORK_ERROR',
+        message: isTimeout
+          ? 'Bridgend postcode search timed out. Please try again or use your property ID.'
+          : `Could not reach Bridgend postcode search (${msg.slice(0, 120)}).`,
+        portalUrl: searchUrl,
+        propertyId: '',
+        address: '',
+        postcode,
+        house,
+        fetchedAt: new Date().toISOString(),
+        cached: false,
+        services: [],
+        candidates: [],
+      };
+    }
+  }
+
+  async function handleBridgendLookupRequest(req: Request, res: Response): Promise<void> {
+    const src = req.method === 'POST' ? ((req.body || {}) as Record<string, unknown>) : (req.query as Record<string, unknown>);
+    const rawPropId = typeof src.propertyId === 'string' ? src.propertyId.trim() : '';
+    const rawPostcode = typeof src.postcode === 'string' ? src.postcode.trim().replace(/\s+/g, ' ').toUpperCase() : '';
+    const rawHouse = typeof src.house === 'string' ? src.house.trim().replace(/\s+/g, ' ') : '';
+
+    if (rawPropId && !BRIDGEND_PROPERTY_ID_RE.test(rawPropId)) {
+      res.status(400).json({
+        ok: false,
+        status: 'error',
+        diagnosticCode: 'INVALID_PROPERTY_ID',
+        message: 'Property ID must be 6–16 digits.',
+      });
+      return;
+    }
+    if (rawPostcode && (!SAFE_QUERY_RE.test(rawPostcode) || rawPostcode.length < 3 || rawPostcode.length > 20)) {
+      res.status(400).json({
+        ok: false,
+        status: 'error',
+        diagnosticCode: 'INVALID_POSTCODE',
+        message: 'Enter a valid Bridgend postcode or street name (3–20 characters).',
+      });
+      return;
+    }
+    if (rawHouse && (!SAFE_QUERY_RE.test(rawHouse) || rawHouse.length > 60)) {
+      res.status(400).json({
+        ok: false,
+        status: 'error',
+        diagnosticCode: 'INVALID_HOUSE',
+        message: 'House number/name must be 1–60 alphanumeric characters.',
+      });
+      return;
+    }
+
+    // If postcode/house lookup is explicitly requested without an override propertyId, search first
+    if (!rawPropId && (rawPostcode || rawHouse)) {
+      const searchResult = await searchBridgendByPostcodeOrHouse(rawPostcode, rawHouse);
+      res.status(searchResult.ok || searchResult.status === 'ambiguous' ? 200 : 502).json(searchResult);
+      return;
+    }
+
+    const effectivePropertyId = rawPropId || DEFAULT_BRIDGEND_PROPERTY_ID;
+    const result = await fetchBridgendPropertyById(effectivePropertyId);
+    if (rawHouse && !result.house) result.house = rawHouse;
+    if (rawPostcode && !result.postcode) result.postcode = rawPostcode;
+    res.status(result.ok ? 200 : 502).json(result);
+  }
+
+  app.get('/api/bin-collection', binLimiter, asyncHandler(handleBridgendLookupRequest));
+  app.post('/api/bin-collection', binLimiter, smallJson, asyncHandler(handleBridgendLookupRequest));
+
   // 3-Stage Local Council School Holiday Lookup (GOV.UK direct first -> Gemini Search -> Manual assist)
   app.post('/api/council-holidays', councilLimiter, smallJson, asyncHandler(async (req: Request, res: Response) => {
     const body = req.body as { query?: unknown; academicYear?: unknown } | undefined;
@@ -2446,41 +3066,57 @@ async function startServer() {
 
   // Hospital / Clinic Letter OCR (appointments & archived clinical/result/referral letters; in-memory only, zero PII logged)
   app.post('/api/scan-letter', scanLimiter, scanJson, asyncHandler(async (req: Request, res: Response) => {
-    const body = req.body as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown } | undefined;
-    const mimeType = typeof body?.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
-    const rawBase64 = typeof body?.dataBase64 === 'string' ? body.dataBase64.replace(/\s+/g, '') : '';
+    const body = req.body as {
+      mimeType?: unknown;
+      dataBase64?: unknown;
+      pages?: Array<{ mimeType?: unknown; dataBase64?: unknown }>;
+      mode?: unknown;
+    } | undefined;
     const scanMode = body?.mode === 'archive' ? 'archive' : 'appointment';
 
-    if (!ALLOWED_SCAN_MIMES.has(mimeType)) {
-      res.status(400).json({
-        error: 'Unsupported file type. Upload a JPG, PNG, WebP photo or a PDF hospital letter.',
-      });
+    const rawPages = Array.isArray(body?.pages) && body.pages.length > 0
+      ? body.pages
+      : [{ mimeType: body?.mimeType, dataBase64: body?.dataBase64 }];
+
+    if (rawPages.length > 15) {
+      res.status(400).json({ error: 'A maximum of 15 pages can be scanned in one letter.' });
       return;
     }
 
-    if (rawBase64.length < 100 || rawBase64.length > MAX_SCAN_BASE64_CHARS) {
-      res.status(400).json({
-        error: 'File must be a valid image or PDF up to 8 MB.',
-      });
-      return;
-    }
+    const validatedPages: Array<{ mimeType: string; dataBase64: string }> = [];
+    let totalRawBytes = 0;
 
-    if (!/^[A-Za-z0-9+/]+=*$/.test(rawBase64)) {
-      res.status(400).json({ error: 'Invalid file encoding.' });
-      return;
-    }
-
-    const estimatedBytes = Math.floor((rawBase64.length * 3) / 4);
-    if (estimatedBytes > MAX_SCAN_RAW_BYTES) {
-      res.status(413).json({ error: 'File exceeds the 8 MB upload limit.' });
-      return;
-    }
-
-    if (!matchesDeclaredMime(mimeType, rawBase64)) {
-      res.status(400).json({
-        error: 'That file does not look like a valid JPG, PNG, WebP photo or PDF. Please try taking or choosing another copy.',
-      });
-      return;
+    for (const p of rawPages) {
+      const mt = typeof p?.mimeType === 'string' ? p.mimeType.trim().toLowerCase() : '';
+      const b64 = typeof p?.dataBase64 === 'string' ? p.dataBase64.replace(/\s+/g, '') : '';
+      if (!ALLOWED_SCAN_MIMES.has(mt)) {
+        res.status(400).json({
+          error: 'Unsupported file type. Upload a JPG, PNG, WebP photo or a PDF hospital letter.',
+        });
+        return;
+      }
+      if (b64.length < 100 || b64.length > MAX_SCAN_BASE64_CHARS) {
+        res.status(400).json({
+          error: 'Each page must be a valid image or PDF up to 8 MB.',
+        });
+        return;
+      }
+      if (!/^[A-Za-z0-9+/]+=*$/.test(b64)) {
+        res.status(400).json({ error: 'Invalid file encoding.' });
+        return;
+      }
+      totalRawBytes += Math.floor((b64.length * 3) / 4);
+      if (totalRawBytes > MAX_SCAN_RAW_BYTES) {
+        res.status(413).json({ error: 'Combined pages exceed the 8 MB upload limit.' });
+        return;
+      }
+      if (!matchesDeclaredMime(mt, b64)) {
+        res.status(400).json({
+          error: 'One of the files does not look like a valid JPG, PNG, WebP photo or PDF. Please check and try again.',
+        });
+        return;
+      }
+      validatedPages.push({ mimeType: mt, dataBase64: b64 });
     }
 
     const ai = getAiClient();
@@ -2493,8 +3129,8 @@ async function startServer() {
 
     const prompt = [
       scanMode === 'archive'
-        ? `Read this hospital, GP, specialist, or clinic letter (which may be a clinic outcome letter, test/scan result, referral, discharge summary, or general correspondence) and extract its key record details for archiving in letter-date order.`
-        : `Read this hospital, GP, dental, or clinic letter carefully and extract both the letter metadata and any scheduled calendar appointment details.`,
+        ? `Read all ${validatedPages.length > 1 ? `${validatedPages.length} pages of ` : ''}this hospital, GP, specialist, or clinic letter (which may be a clinic outcome letter, test/scan result, referral, discharge summary, or general correspondence) and extract its key record details for archiving in letter-date order.`
+        : `Read all ${validatedPages.length > 1 ? `${validatedPages.length} pages of ` : ''}this hospital, GP, dental, or clinic letter carefully and extract both the letter metadata and any scheduled calendar appointment details.`,
       `Rules:`,
       `- Leave any unclear or missing field as an empty string "" — NEVER guess or fabricate dates, times, names, or reference numbers.`,
       `- letterDate MUST be strict YYYY-MM-DD and represent the printed/written date of the letter itself (usually near the top letterhead/address; note UK letters use DD/MM/YYYY, e.g. 14/05/2026 -> 2026-05-14). NEVER put the patient's Date of Birth (DOB) in letterDate or startDate.`,
@@ -2503,10 +3139,20 @@ async function startServer() {
       `- startTime and endTime must be 24-hour HH:MM (e.g. 14:30), or "" if not an appointment or not listed.`,
       `- title should be concise and friendly for a family record (e.g. "Paediatric ENT Clinic", "MRI Scan Results", "Dermatology Follow-Up Letter").`,
       `- checklist should list up to 8 short preparation instructions if applicable (or [] for non-appointment archive letters).`,
-      `- extractedSummary should be a crisp plain-language summary (2–5 sentences) of what the letter says, including findings, next steps, or clinic instructions.`,
+      `- extractedSummary should be a crisp plain-language summary (2–5 sentences) covering all pages: findings, next steps, or clinic instructions.`,
+      `- searchableText should contain clean plain text across all pages tagged with "[Page 1]", "[Page 2]", etc. for word lookup.`,
       `- confidenceNote should briefly flag anything blurry, cut off, or worth double-checking (or "" if clearly legible).`,
-      `- Return ONLY raw JSON matching the schema—omit explanations, markdown fences, and raw OCR text echoing.`,
+      `- Return ONLY raw JSON matching the schema—omit explanations and markdown fences.`,
     ].join('\n');
+
+    const contentParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    validatedPages.forEach((p, idx) => {
+      if (validatedPages.length > 1) {
+        contentParts.push({ text: `Page ${idx + 1}:` });
+      }
+      contentParts.push({ inlineData: { mimeType: p.mimeType, data: p.dataBase64 } });
+    });
+    contentParts.push({ text: prompt });
 
     try {
       const response = await generateWithFallback(ai, (model) => ({
@@ -2514,16 +3160,13 @@ async function startServer() {
         contents: [
           {
             role: 'user',
-            parts: [
-              { inlineData: { mimeType, data: rawBase64 } },
-              { text: prompt },
-            ],
+            parts: contentParts,
           },
         ],
         config: {
           responseMimeType: 'application/json',
           responseSchema: LETTER_OCR_SCHEMA,
-          maxOutputTokens: 2048,
+          maxOutputTokens: 4096,
           thinkingConfig:
             model === 'gemini-4-hydrogen'
               ? { thinkingLevel: ThinkingLevel.LOW }
@@ -2581,6 +3224,7 @@ async function startServer() {
         checklist: rawChecklist,
         notes: sanitizeMultilineStr(parsed.notes, 1800),
         extractedSummary: sanitizeMultilineStr(parsed.extractedSummary, 2800),
+        searchableText: sanitizeMultilineStr(parsed.searchableText, 12000),
         confidenceNote: sanitizeStr(parsed.confidenceNote, 240),
       };
 

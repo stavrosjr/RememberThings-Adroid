@@ -79,6 +79,12 @@ interface SchoolViewProps {
   onEditEvent: (event: FamilyEvent) => void;
   onAddEvent: (opts?: { date?: string; category?: EventCategory }) => void;
   onOpenSettings?: () => void;
+  focusRequest?: {
+    dateISO?: string;
+    childId?: string;
+    lessonId?: string;
+    nonce: number;
+  } | null;
 }
 
 type SchoolSubTab = 'timetable' | 'events' | 'terms';
@@ -164,6 +170,7 @@ export function SchoolView({
   onEditEvent,
   onAddEvent,
   onOpenSettings,
+  focusRequest,
 }: SchoolViewProps) {
   const {
     household,
@@ -196,6 +203,11 @@ export function SchoolView({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    setSubTab('timetable');
+  }, [focusRequest]);
 
   const [subTab, setSubTab] = useState<SchoolSubTab>(() => {
     try {
@@ -1901,7 +1913,7 @@ export function SchoolView({
                     type="text"
                     value={councilQuery}
                     onChange={(e) => setCouncilQuery(e.target.value)}
-                    placeholder="Postcode or council (e.g. LS1 1UR, Surrey)"
+                    placeholder="Postcode or local council"
                     aria-label="UK postcode or local council name"
                     className="w-full pl-9 pr-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                   />
@@ -2158,7 +2170,7 @@ export function SchoolView({
                 setPastedText(e.target.value);
                 if (canTryAiPaste) setCanTryAiPaste(false);
               }}
-              placeholder={`Examples:\nTerm ends Friday 18 December 2026, back Monday 4 January 2027\nFebruary half term: 15 February to 19 February 2027\nInset day: 4 January 2027`}
+              placeholder="Paste term dates or school holiday text"
               className="w-full px-3.5 py-2.5 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 resize-y"
             />
 
@@ -2271,7 +2283,7 @@ export function SchoolView({
                   maxLength={LIMITS.EVENT_LOCATION_MAX}
                   value={calcSchool}
                   onChange={(e) => setCalcSchool(e.target.value)}
-                  placeholder="e.g. Oakwood Primary"
+                  placeholder="School name"
                   className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                 />
                 {savedSchools.length > 0 && (
@@ -2344,7 +2356,7 @@ export function SchoolView({
                       maxLength={LIMITS.EVENT_TITLE_MAX}
                       value={calcTitle}
                       onChange={(e) => setCalcTitle(e.target.value)}
-                      placeholder={singleBreakPreview?.title || 'e.g. Christmas Holiday'}
+                      placeholder={singleBreakPreview?.title || 'Holiday name'}
                       className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                   </div>
@@ -2698,7 +2710,7 @@ export function SchoolView({
                           prev.map((r) => (r.id === row.id ? { ...r, note: e.target.value } : r))
                         )
                       }
-                      placeholder="Optional note (e.g. Nan helping, holiday club)"
+                      placeholder="Optional note"
                       className="sm:col-span-4 px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                     <div className="sm:col-span-1 flex justify-end">
@@ -2824,7 +2836,7 @@ export function SchoolView({
                 maxLength={LIMITS.EVENT_LOCATION_MAX}
                 value={bulkSchool}
                 onChange={(e) => setBulkSchool(e.target.value)}
-                placeholder="e.g. Oakwood Primary (optional)"
+                placeholder="School name (optional)"
                 className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
               />
             </div>
@@ -3308,7 +3320,7 @@ export function SchoolView({
             </div>
           </div>
 
-          <SchoolTimetableSection events={events} />
+          <SchoolTimetableSection events={events} focusRequest={focusRequest} />
         </div>
       )}
 
@@ -3537,7 +3549,7 @@ export function SchoolView({
                 maxLength={LIMITS.REMINDER_NOTES_MAX}
                 value={kitNotes}
                 onChange={(e) => setKitNotes(e.target.value)}
-                placeholder="Optional note (e.g. £4 cash in envelope, forest school waterproofs)"
+                placeholder="Optional note"
                 aria-label="Optional note"
                 className="w-full px-3 py-2 text-xs bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
               />

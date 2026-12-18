@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Loader2,
   Pencil,
   Phone,
+  Plus,
   Printer,
   RotateCcw,
   RotateCw,
@@ -21,14 +23,32 @@ import {
 } from 'lucide-react';
 import { useFamily } from '../context/FamilyContext';
 import { isSelectablePillRole } from '../data/categories';
-import { LIMITS, type AppointmentLetter, type FamilyEvent, type LetterCategory } from '../types';
+import { captureNativePhotoFile, isNativePlatform, triggerHaptic } from '../lib/nativePlatform';
+import {
+  LIMITS,
+  type AppointmentLetter,
+  type AppointmentLetterPage,
+  type FamilyEvent,
+  type LetterCategory,
+} from '../types';
 import { formatFullDate } from '../utils/dateUtils';
 import {
+  ALLOWED_LETTER_MIME_TYPES,
   LETTER_CATEGORY_LABELS,
+  MAX_LETTER_IMAGE_UPLOAD_BYTES,
+  MAX_LETTER_UPLOAD_BYTES,
+  buildSearchableLetterText,
+  canvasToCompressedJpegWithOcrAsync,
   downloadJpegDataUrl,
   estimateDataUrlKB,
+  extractPdfTextLayer,
+  getRecommendedScanMaxDim,
   inferLetterCategory,
   isSafeJpegDataUrl,
+  loadImageFileToCanvas,
+  releaseCanvas,
+  renderPdfPagesToJpegs,
+  resolveLetterMimeType,
 } from '../utils/letterUtils';
 
 type ZoomStep = 0 | 1 | 2; // 0 = Fit, 1 = 150%, 2 = 225%
@@ -71,12 +91,22 @@ export function LetterDetailView({
     lettersLoaded,
     loadLetters,
     getLetterById,
+    getLetterPages,
+    appendLetterPages,
+    removeLetterPage,
     updateLetter,
     deleteLetter,
     showToast,
   } = useFamily();
 
   const [letter, setLetter] = useState<AppointmentLetter | null>(initialLetter);
+  const [extraPages, setExtraPages] = useState<AppointmentLetterPage[]>([]);
+  const [pagesLoading, setPagesLoading] = useState(false);
+  const [activePageIndex, setActivePageIndex] = useState(0);
+  const [appendingPages, setAppendingPages] = useState(false);
+  const [appendStatusText, setAppendStatusText] = useState('');
+  const [confirmRemovePageId, setConfirmRemovePageId] = useState<string | null>(null);
+  const [removingPage, setRemovingPage] = useState(false);
   const [loading, setLoading] = useState(false);
   const [zoomStep, setZoomStep] = useState<ZoomStep>(0);
   const [rotation, setRotation] = useState<RotationDeg>(0);
@@ -97,6 +127,8 @@ export function LetterDetailView({
   const [editContactPhone, setEditContactPhone] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const copyTimerRef = useRef<number | null>(null);
+  const appendFileInputRef = useRef<HTMLInputElement | null>(null);
+  const appendCameraInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -118,45 +150,60 @@ export function LetterDetailView({
   useEffect(() => {
     setZoomStep(0);
     setRotation(0);
+    setActivePageIndex(0);
     setConfirmDelete(false);
+    setConfirmRemovePageId(null);
     setCopiedField('');
     setEditing(false);
     setEditError('');
 
     if (!letterId) {
       setLetter(null);
+      setExtraPages([]);
       return;
     }
     if (initialLetter && initialLetter.id === letterId) {
       setLetter(initialLetter);
-      return;
-    }
-    const cached = letters.find((l) => l.id === letterId);
-    if (cached) {
-      setLetter(cached);
-      return;
+    } else {
+      const cached = letters.find((l) => l.id === letterId);
+      if (cached) {
+        setLetter(cached);
+      } else {
+        let cancelled = false;
+        setLoading(true);
+        void getLetterById(letterId)
+          .then((found) => {
+            if (!cancelled) setLetter(found);
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setLetter(null);
+              showToast('Could not load letter right now.', 'error');
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+      }
     }
 
-    let cancelled = false;
-    setLoading(true);
-    void getLetterById(letterId)
-      .then((found) => {
-        if (!cancelled) setLetter(found);
+    let pagesCancelled = false;
+    setPagesLoading(true);
+    void getLetterPages(letterId)
+      .then((list) => {
+        if (!pagesCancelled) setExtraPages(list);
       })
       .catch(() => {
-        if (!cancelled) {
-          setLetter(null);
-          showToast('Could not load letter right now.', 'error');
-        }
+        if (!pagesCancelled) setExtraPages([]);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!pagesCancelled) setPagesLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      pagesCancelled = true;
     };
-  }, [letterId, initialLetter, letters, getLetterById, showToast]);
+  }, [letterId, initialLetter, letters, getLetterById, getLetterPages, showToast]);
 
   const { currentIndex, prevLetter, nextLetter } = useMemo(() => {
     if (!letterId || letters.length < 2) {
@@ -170,6 +217,23 @@ export function LetterDetailView({
       nextLetter: idx < letters.length - 1 ? letters[idx + 1] : null,
     };
   }, [letterId, letters]);
+
+  const allPages = useMemo(() => {
+    if (!letter) return [];
+    const list: Array<{ pageNumber: number; pageId?: string; imageDataUrl: string }> = [];
+    if (isSafeJpegDataUrl(letter.imageDataUrl)) {
+      list.push({ pageNumber: 1, imageDataUrl: letter.imageDataUrl });
+    }
+    for (const pg of extraPages) {
+      if (isSafeJpegDataUrl(pg.imageDataUrl)) {
+        list.push({ pageNumber: pg.pageNumber, pageId: pg.id, imageDataUrl: pg.imageDataUrl });
+      }
+    }
+    return list;
+  }, [letter, extraPages]);
+
+  const safePageIndex = allPages.length > 0 ? Math.min(activePageIndex, allPages.length - 1) : 0;
+  const activePage = allPages[safePageIndex] || null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -197,7 +261,7 @@ export function LetterDetailView({
       ? events.find((e) => e.letterId === letterId) || null
       : null;
 
-  const hasValidImage = Boolean(letter && isSafeJpegDataUrl(letter.imageDataUrl));
+  const hasValidImage = allPages.length > 0;
   const isSideways = rotation === 90 || rotation === 270;
 
   const cycleZoom = () => setZoomStep((z) => ((z + 1) % 3) as ZoomStep);
@@ -288,6 +352,148 @@ export function LetterDetailView({
     }
   };
 
+  const handleAppendFiles = async (fileList: FileList | File[]) => {
+    if (!letter) return;
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const remainingSlots = LIMITS.LETTER_STORED_PAGES_MAX - allPages.length;
+    if (remainingSlots <= 0) {
+      showToast(`Maximum ${LIMITS.LETTER_STORED_PAGES_MAX} pages per letter reached.`, 'error');
+      return;
+    }
+
+    for (const file of files) {
+      const mime = resolveLetterMimeType(file);
+      if (mime === 'image/heic') {
+        showToast('HEIC photos are not supported directly. Please use JPG, PNG, WebP, or camera.', 'error');
+        return;
+      }
+      if (!ALLOWED_LETTER_MIME_TYPES.has(mime)) {
+        showToast('Please select JPG, PNG, WebP photos or a PDF.', 'error');
+        return;
+      }
+      if (file.size === 0) {
+        showToast('Selected file appears empty.', 'error');
+        return;
+      }
+      const maxBytes = mime === 'application/pdf' ? MAX_LETTER_UPLOAD_BYTES : MAX_LETTER_IMAGE_UPLOAD_BYTES;
+      if (file.size > maxBytes) {
+        showToast(
+          mime === 'application/pdf'
+            ? 'PDF is larger than 8 MB.'
+            : 'Photo is larger than 20 MB.',
+          'error'
+        );
+        return;
+      }
+    }
+
+    setAppendingPages(true);
+    setAppendStatusText('Compressing new page...');
+    try {
+      const newDataUrls: string[] = [];
+      const extractedTextBlocks: string[] = [];
+      let nextPageNumber = allPages.length + 1;
+
+      for (const file of files) {
+        const slotsLeft = remainingSlots - newDataUrls.length;
+        if (slotsLeft <= 0) break;
+        const mime = resolveLetterMimeType(file);
+        if (mime === 'application/pdf') {
+          const rendered = await renderPdfPagesToJpegs(file, slotsLeft, (p, total) => {
+            setAppendStatusText(`Rendering PDF page ${p} of ${total}...`);
+          });
+          newDataUrls.push(...rendered.pageDataUrls);
+          try {
+            const pdfText = await extractPdfTextLayer(file, slotsLeft);
+            if (pdfText.hasDigitalText && pdfText.text) {
+              extractedTextBlocks.push(pdfText.text);
+            }
+          } catch {
+            // Fall through to OCR below if needed
+          }
+          nextPageNumber += rendered.pageDataUrls.length;
+        } else {
+          setAppendStatusText('Compressing page...');
+          const canvas = await loadImageFileToCanvas(file, getRecommendedScanMaxDim());
+          try {
+            const { imageDataUrl } = await canvasToCompressedJpegWithOcrAsync(canvas);
+            newDataUrls.push(imageDataUrl);
+            nextPageNumber += 1;
+          } finally {
+            releaseCanvas(canvas);
+          }
+        }
+      }
+
+      if (newDataUrls.length === 0) return;
+
+      let combinedAdditionalText = extractedTextBlocks.join('\n\n');
+      if (!combinedAdditionalText) {
+        setAppendStatusText('Indexing added page text for search...');
+        try {
+          const { extractTextFromLetterPagesOffline } = await import('../utils/offlineOcr');
+          combinedAdditionalText = await extractTextFromLetterPagesOffline(
+            newDataUrls.map((dataUrl) => ({ dataUrl })),
+            allPages.length + 1
+          );
+        } catch {
+          combinedAdditionalText = buildSearchableLetterText([], allPages.length + 1);
+        }
+      }
+
+      const startNewIdx = allPages.length;
+      const result = await appendLetterPages(letter.id, newDataUrls, combinedAdditionalText);
+      if (result) {
+        setLetter(result.letter);
+        setExtraPages(result.pages);
+        setActivePageIndex(startNewIdx);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not add extra pages.', 'error');
+    } finally {
+      setAppendingPages(false);
+      setAppendStatusText('');
+    }
+  };
+
+  const handleAppendFromCamera = async () => {
+    if (isNativePlatform()) {
+      try {
+        const file = await captureNativePhotoFile('hospital-letter-page');
+        if (file) {
+          void triggerHaptic('light');
+          await handleAppendFiles([file]);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not open camera.', 'error');
+      }
+      return;
+    }
+    appendCameraInputRef.current?.click();
+  };
+
+  const handleRemoveExtraPage = async (pageId: string) => {
+    if (!letter) return;
+    if (confirmRemovePageId !== pageId) {
+      setConfirmRemovePageId(pageId);
+      return;
+    }
+    setRemovingPage(true);
+    try {
+      const res = await removeLetterPage(letter.id, pageId);
+      if (res) {
+        setLetter(res.letter);
+        setExtraPages(res.pages);
+        setActivePageIndex((prev) => Math.max(0, Math.min(prev, res.pages.length)));
+      }
+      setConfirmRemovePageId(null);
+    } finally {
+      setRemovingPage(false);
+    }
+  };
+
   const telHref = letter?.contactPhone
     ? `tel:${letter.contactPhone.replace(/[^+\d]/g, '')}`
     : '';
@@ -348,29 +554,38 @@ export function LetterDetailView({
             </div>
           )}
 
-          {hasValidImage && letter && (
+          {activePage && letter && (
             <>
               <button
                 type="button"
                 onClick={() =>
-                  downloadJpegDataUrl(letter.imageDataUrl, letter.title || letter.fileName)
+                  downloadJpegDataUrl(
+                    activePage.imageDataUrl,
+                    allPages.length > 1
+                      ? `${letter.title || letter.fileName}-page-${activePage.pageNumber}`
+                      : letter.title || letter.fileName
+                  )
                 }
-                title="Download JPEG copy"
+                title={allPages.length > 1 ? `Download page ${activePage.pageNumber} JPEG` : 'Download JPEG copy'}
                 aria-label="Download JPEG copy"
                 className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
-                <span className="hidden sm:inline">Download</span>
+                <span className="hidden sm:inline">
+                  {allPages.length > 1 ? `Page ${activePage.pageNumber}` : 'Download'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                title="Print letter"
+                title={allPages.length > 1 ? `Print all ${allPages.length} pages` : 'Print letter'}
                 aria-label="Print letter"
                 className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
               >
                 <Printer className="w-4 h-4" />
-                <span className="hidden sm:inline">Print</span>
+                <span className="hidden sm:inline">
+                  {allPages.length > 1 ? `Print (${allPages.length})` : 'Print'}
+                </span>
               </button>
             </>
           )}
@@ -407,8 +622,35 @@ export function LetterDetailView({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left: Full-bleed Photo Canvas with Zoom & Rotate toolbar */}
+          {/* Left: Full-bleed Photo Canvas with Page switcher, Zoom & Rotate toolbar */}
           <section className="lg:col-span-8 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden">
+            <input
+              ref={appendFileInputRef}
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handleAppendFiles(e.target.files);
+                }
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+            <input
+              ref={appendCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handleAppendFiles(e.target.files);
+                }
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+
             {hasValidImage && (
               <div className="px-4 py-2.5 border-b border-[#ECE6D6] dark:border-[#223250] bg-[#FDFBF5] dark:bg-[#111A2B] flex flex-wrap items-center justify-between gap-2 no-print">
                 <div className="inline-flex items-center gap-1">
@@ -441,6 +683,40 @@ export function LetterDetailView({
                     <ZoomIn className="w-4 h-4" />
                   </button>
                 </div>
+
+                {allPages.length > 1 && (
+                  <div className="inline-flex items-center gap-1 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      disabled={safePageIndex <= 0}
+                      onClick={() => {
+                        setConfirmRemovePageId(null);
+                        setActivePageIndex((i) => Math.max(0, i - 1));
+                      }}
+                      title="Previous page"
+                      aria-label="Previous page"
+                      className="p-1.5 text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250] disabled:opacity-35 rounded-md transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="px-2 text-xs font-semibold text-stone-800 dark:text-stone-100 tabular-nums whitespace-nowrap">
+                      Page {safePageIndex + 1} of {allPages.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePageIndex >= allPages.length - 1}
+                      onClick={() => {
+                        setConfirmRemovePageId(null);
+                        setActivePageIndex((i) => Math.min(allPages.length - 1, i + 1));
+                      }}
+                      title="Next page"
+                      aria-label="Next page"
+                      className="p-1.5 text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250] disabled:opacity-35 rounded-md transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
 
                 <div className="inline-flex items-center gap-1">
                   <button
@@ -479,32 +755,48 @@ export function LetterDetailView({
               </div>
             )}
 
-            <div className="bg-[#ECE6D6] dark:bg-[#110F0D] p-3 sm:p-5">
+            <div className="bg-[#ECE6D6] dark:bg-[#110F0D] p-3 sm:p-5 space-y-3">
               <div className="max-h-[76dvh] overflow-auto rounded-xl border border-[#DAD1BA] dark:border-[#283A5C] bg-white printable-letter">
-                {hasValidImage ? (
-                  isSideways ? (
-                    <div
-                      className={`${widthClass} aspect-square flex items-center justify-center p-4 overflow-hidden bg-white`}
-                    >
-                      <img
-                        src={letter.imageDataUrl}
-                        alt={letter.title}
-                        onClick={cycleZoom}
-                        className={`max-w-full max-h-full object-contain transition-transform duration-200 ${ROTATE_CLASS[rotation]} ${
-                          zoomStep === 2 ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                        }`}
-                      />
+                {activePage ? (
+                  <>
+                    <div className="print:hidden">
+                      {isSideways ? (
+                        <div
+                          className={`${widthClass} aspect-square flex items-center justify-center p-4 overflow-hidden bg-white`}
+                        >
+                          <img
+                            src={activePage.imageDataUrl}
+                            alt={`${letter.title} — page ${activePage.pageNumber}`}
+                            onClick={cycleZoom}
+                            className={`max-w-full max-h-full object-contain transition-transform duration-200 ${ROTATE_CLASS[rotation]} ${
+                              zoomStep === 2 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                            }`}
+                          />
+                        </div>
+                      ) : (
+                        <img
+                          src={activePage.imageDataUrl}
+                          alt={`${letter.title} — page ${activePage.pageNumber}`}
+                          onClick={cycleZoom}
+                          className={`${widthClass} h-auto block transition-transform duration-200 ${ROTATE_CLASS[rotation]} ${
+                            zoomStep === 2 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                          }`}
+                        />
+                      )}
                     </div>
-                  ) : (
-                    <img
-                      src={letter.imageDataUrl}
-                      alt={letter.title}
-                      onClick={cycleZoom}
-                      className={`${widthClass} h-auto block transition-transform duration-200 ${ROTATE_CLASS[rotation]} ${
-                        zoomStep === 2 ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                      }`}
-                    />
-                  )
+                    {/* Full multi-page stack used only when printing */}
+                    <div className="hidden print:block space-y-4">
+                      {allPages.map((pg) => (
+                        <div key={`print-${pg.pageNumber}`} className="break-after-page last:break-after-auto">
+                          <img
+                            src={pg.imageDataUrl}
+                            alt={`${letter.title} — page ${pg.pageNumber}`}
+                            className="w-full h-auto block"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 ) : (
                   <div className="p-16 text-center text-xs text-stone-500">
                     Preview image unavailable.
@@ -512,13 +804,120 @@ export function LetterDetailView({
                 )}
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400 tabular-nums no-print">
+              {/* Thumbnail page strip & Add/Remove extra pages */}
+              <div className="space-y-2.5 no-print">
+                {(allPages.length > 1 || pagesLoading) && (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {allPages.map((pg, idx) => {
+                      const isSelected = idx === safePageIndex;
+                      return (
+                        <button
+                          key={pg.pageId || `page-${pg.pageNumber}`}
+                          type="button"
+                          onClick={() => {
+                            setConfirmRemovePageId(null);
+                            setActivePageIndex(idx);
+                          }}
+                          className={`relative w-12 h-16 shrink-0 rounded-lg overflow-hidden border-2 bg-white transition-colors ${
+                            isSelected
+                              ? 'border-brand-700 dark:border-gold-400 ring-2 ring-brand-700/20 dark:ring-gold-400/25'
+                              : 'border-[#DAD1BA] dark:border-[#33486E] opacity-80 hover:opacity-100'
+                          }`}
+                          title={`Page ${pg.pageNumber}`}
+                        >
+                          <img
+                            src={pg.imageDataUrl}
+                            alt={`Page ${pg.pageNumber}`}
+                            className="w-full h-full object-cover object-top"
+                          />
+                          <span className="absolute bottom-0 inset-x-0 bg-stone-950/70 text-[10px] font-semibold text-white text-center leading-tight py-0.5 tabular-nums">
+                            {pg.pageNumber}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {pagesLoading && (
+                      <div className="w-12 h-16 shrink-0 rounded-lg border border-[#DAD1BA] dark:border-[#33486E] bg-white/70 dark:bg-[#152036] flex items-center justify-center">
+                        <Loader2 className="w-4 h-4 animate-spin text-stone-500" />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {allPages.length < LIMITS.LETTER_STORED_PAGES_MAX ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={appendingPages}
+                          onClick={() => appendFileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#FDFBF5] dark:hover:bg-[#223250] disabled:opacity-50 rounded-lg transition-colors"
+                        >
+                          {appendingPages ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                          {appendingPages ? appendStatusText || 'Adding...' : 'Add page (file / PDF)'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={appendingPages}
+                          onClick={() => void handleAppendFromCamera()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#FDFBF5] dark:hover:bg-[#223250] disabled:opacity-50 rounded-lg transition-colors"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          Add page (camera)
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Maximum {LIMITS.LETTER_STORED_PAGES_MAX} stored pages reached
+                      </span>
+                    )}
+                  </div>
+
+                  {activePage?.pageId && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={removingPage}
+                        onClick={() => void handleRemoveExtraPage(activePage.pageId!)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] text-xs font-medium rounded-lg transition-colors ${
+                          confirmRemovePageId === activePage.pageId
+                            ? 'bg-rose-600 text-white hover:bg-rose-700'
+                            : 'text-rose-700 dark:text-rose-400 bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {confirmRemovePageId === activePage.pageId
+                          ? `Confirm remove page ${activePage.pageNumber}`
+                          : `Remove page ${activePage.pageNumber}`}
+                      </button>
+                      {confirmRemovePageId === activePage.pageId && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemovePageId(null)}
+                          className="px-2 py-1 text-xs text-stone-600 dark:text-stone-300 hover:underline"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400 tabular-nums no-print">
                 <span className="truncate">
                   {letter.fileName}
-                  {hasValidImage ? ` · ${estimateDataUrlKB(letter.imageDataUrl)} KB` : ''}
-                  {letter.pageCount > 1
-                    ? ` · Page 1 preview (${letter.pageCount} pages scanned)`
-                    : ''}
+                  {activePage ? ` · ${estimateDataUrlKB(activePage.imageDataUrl)} KB` : ''}
+                  {allPages.length > 1
+                    ? ` · Page ${safePageIndex + 1} of ${allPages.length} stored`
+                    : letter.pageCount > 1
+                      ? ` · Page 1 (${letter.pageCount} pages in original document)`
+                      : ''}
                 </span>
                 {hasValidImage && (
                   <span>

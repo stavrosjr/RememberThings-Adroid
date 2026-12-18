@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatFirestoreUserError } from '../lib/firebase';
 import {
   AlertCircle,
@@ -46,6 +46,7 @@ import {
 import { useLiveTodayISO } from '../hooks/useLiveToday';
 import {
   LIMITS,
+  PATTERNS,
   type AppView,
   type EventCategory,
   type ExpandedEventOccurrence,
@@ -53,6 +54,11 @@ import {
   type ReminderNote,
   type TimetableLesson,
 } from '../types';
+import {
+  BIN_REMINDER_ID,
+  getBinCollectionKind,
+  isBinCollectionEvent,
+} from '../utils/binCollectionUtils';
 import {
   buildWeekHolidayLayout,
   isMultiDayHolidayOccurrence,
@@ -103,6 +109,7 @@ interface CalendarHomeViewProps {
   onOpenGoogleCalendar?: () => void;
   onViewLetterId: (letterId: string) => void;
   onNavigate: (view: AppView) => void;
+  focusRequest?: { dateISO?: string; eventId?: string; nonce: number } | null;
 }
 
 type DisplayMode = 'month' | 'week' | 'agenda';
@@ -152,6 +159,7 @@ export function CalendarHomeView({
   onOpenGoogleCalendar,
   onViewLetterId,
   onNavigate,
+  focusRequest,
 }: CalendarHomeViewProps) {
   const {
     events,
@@ -177,6 +185,30 @@ export function CalendarHomeView({
   const [viewMonth, setViewMonth] = useState(todayDate.getMonth());
   const [selectedDay, setSelectedDay] = useState(todayISO);
   const [weekStartISO, setWeekStartISO] = useState(() => getMondayOfWeekISO(todayISO));
+
+  const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
+
+  const clearHighlight = useCallback(() => {
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+      highlightTimeoutRef.current = null;
+    }
+    setHighlightedEventId(null);
+  }, []);
+
+  useEffect(() => {
+    if (!highlightedEventId) return;
+    const handleInteraction = () => {
+      clearHighlight();
+    };
+    window.addEventListener('pointerdown', handleInteraction, { once: true });
+    window.addEventListener('keydown', handleInteraction, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleInteraction);
+      window.removeEventListener('keydown', handleInteraction);
+    };
+  }, [highlightedEventId, clearHighlight]);
 
   useEffect(() => {
     const prevToday = prevTodayRef.current;
@@ -347,15 +379,39 @@ export function CalendarHomeView({
     setWeekStartISO((prev) => addDaysISO(prev, delta * 7));
   };
 
-  const handleSelectDay = (iso: string) => {
+  const handleSelectDay = useCallback((iso: string) => {
     setSelectedDay(iso);
     const d = parseISODate(iso);
-    if (d.getFullYear() !== viewYear || d.getMonth() !== viewMonth) {
-      setViewYear(d.getFullYear());
-      setViewMonth(d.getMonth());
-    }
+    setViewYear(d.getFullYear());
+    setViewMonth(d.getMonth());
     setWeekStartISO(getMondayOfWeekISO(iso));
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    const { dateISO, eventId } = focusRequest;
+    if (dateISO && PATTERNS.DATE.test(dateISO)) {
+      handleSelectDay(dateISO);
+    }
+    if (eventId) {
+      setHighlightedEventId(eventId);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedEventId(null);
+        highlightTimeoutRef.current = null;
+      }, 4500);
+
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`calendar-event-${eventId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [focusRequest, handleSelectDay]);
 
   // Month grid cells & week rows with spanning multi-day holiday bars
   const monthCells = useMemo(
@@ -395,7 +451,10 @@ export function CalendarHomeView({
           if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
           return (a.event.startTime || '').localeCompare(b.event.startTime || '');
         });
-      const dayRems = remindersByDate.get(cell.iso) ?? [];
+      const hasBinEvt = dayOccs.some((o) => isBinCollectionEvent(o.event));
+      const dayRems = (remindersByDate.get(cell.iso) ?? []).filter(
+        (r) => !(hasBinEvt && r.id === BIN_REMINDER_ID)
+      );
       if (dayOccs.length > 0 || dayRems.length > 0) {
         byDay.set(cell.iso, { occs: dayOccs, rems: dayRems });
       }
@@ -432,7 +491,10 @@ export function CalendarHomeView({
         if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
         return (a.event.startTime || '').localeCompare(b.event.startTime || '');
       });
-    const rems = remindersByDate.get(selectedDay) ?? [];
+    const hasBinEvt = occs.some((o) => isBinCollectionEvent(o.event));
+    const rems = (remindersByDate.get(selectedDay) ?? []).filter(
+      (r) => !(hasBinEvt && r.id === BIN_REMINDER_ID)
+    );
     return { occs, rems };
   }, [filteredEvents, remindersByDate, selectedDay]);
 
@@ -465,7 +527,10 @@ export function CalendarHomeView({
           if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
           return (a.event.startTime || '').localeCompare(b.event.startTime || '');
         });
-      const dayRems = remindersByDate.get(iso) ?? [];
+      const hasBinEvt = dayOccs.some((o) => isBinCollectionEvent(o.event));
+      const dayRems = (remindersByDate.get(iso) ?? []).filter(
+        (r) => !(hasBinEvt && r.id === BIN_REMINDER_ID)
+      );
       return {
         iso,
         weekday: d.toLocaleDateString('en-GB', { weekday: 'short' }),
@@ -610,11 +675,19 @@ export function CalendarHomeView({
     const sortedDates = Array.from(byDate.keys()).sort((a, b) =>
       agendaRange === 'past' ? b.localeCompare(a) : a.localeCompare(b)
     );
-    return sortedDates.map((iso) => ({
-      iso,
-      heading: formatDayHeading(iso, todayISO),
-      ...byDate.get(iso)!,
-    }));
+    return sortedDates.map((iso) => {
+      const bucket = byDate.get(iso)!;
+      const hasBinEvt = bucket.occs.some((o) => isBinCollectionEvent(o.event));
+      return {
+        iso,
+        heading: formatDayHeading(iso, todayISO),
+        occs: bucket.occs,
+        rems: hasBinEvt
+          ? bucket.rems.filter((r) => r.id !== BIN_REMINDER_ID)
+          : bucket.rems,
+        extras: bucket.extras,
+      };
+    });
   }, [
     displayMode,
     agendaRange,
@@ -1152,6 +1225,20 @@ export function CalendarHomeView({
                                         />
                                       );
                                     }
+                                    const binKind = getBinCollectionKind(o.event);
+                                    if (binKind) {
+                                      return (
+                                        <Trash2
+                                          key={o.occurrenceKey}
+                                          className={`w-3 h-3 shrink-0 ${
+                                            binKind === 'all_bins'
+                                              ? 'text-amber-600 dark:text-amber-400'
+                                              : 'text-emerald-700 dark:text-emerald-400'
+                                          }`}
+                                          aria-label={getEventTitle(o.event)}
+                                        />
+                                      );
+                                    }
                                     const workMeta = getWorkShiftAppearance(o.event);
                                     return (
                                       <span
@@ -1204,6 +1291,7 @@ export function CalendarHomeView({
                                   {cellOccs.slice(0, desktopLineCap).map((o) => {
                                     const isBirthday = o.event.category === 'birthday';
                                     const isHealth = o.event.category === 'health';
+                                    const binKind = getBinCollectionKind(o.event);
                                     const workMeta = getWorkShiftAppearance(o.event);
                                     const isStarred = isWorkRotaStarred(o.event);
                                     const displayTitle = getEventTitle(o.event);
@@ -1253,6 +1341,15 @@ export function CalendarHomeView({
                                         ) : isHealth ? (
                                           <Hospital
                                             className="w-3 h-3 shrink-0 text-rose-700 dark:text-rose-400"
+                                            aria-hidden="true"
+                                          />
+                                        ) : binKind ? (
+                                          <Trash2
+                                            className={`w-3 h-3 shrink-0 ${
+                                              binKind === 'all_bins'
+                                                ? 'text-amber-600 dark:text-amber-400'
+                                                : 'text-emerald-700 dark:text-emerald-400'
+                                            }`}
                                             aria-hidden="true"
                                           />
                                         ) : (
@@ -1544,7 +1641,7 @@ export function CalendarHomeView({
                           prev ? { ...prev, draftText: e.target.value } : null
                         )
                       }
-                      placeholder={'One per line, e.g.\n100g plain flour\n2 eggs\n50g butter'}
+                      placeholder="Enter one ingredient per line"
                       aria-label={`Ingredients for ${formatShortDate(selectedDay)}`}
                       className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 resize-y"
                     />
@@ -1619,6 +1716,7 @@ export function CalendarHomeView({
                       const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
                       const isBirthday = ev.category === 'birthday';
                       const isHealth = ev.category === 'health';
+                      const binKind = getBinCollectionKind(ev);
                       const workMeta = getWorkShiftAppearance(ev);
                       const isDayOff = workMeta.isDayOff;
                       const isStarred = isWorkRotaStarred(ev);
@@ -1632,7 +1730,15 @@ export function CalendarHomeView({
                             })
                           : getEventTitle(ev);
                       return (
-                        <div key={occ.occurrenceKey} className="px-5 py-3.5 space-y-2">
+                        <div
+                          key={occ.occurrenceKey}
+                          id={`calendar-event-${ev.id}`}
+                          className={`px-5 py-3.5 space-y-2 transition-all duration-300 ${
+                            highlightedEventId === ev.id
+                              ? 'bg-amber-100/90 dark:bg-amber-950/60 ring-2 ring-inset ring-amber-500 rounded-xl shadow-md'
+                              : ''
+                          }`}
+                        >
                           <div className="flex items-center justify-between gap-3">
                             <button
                               type="button"
@@ -1659,6 +1765,17 @@ export function CalendarHomeView({
                                   className="w-10 h-10 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0"
                                 >
                                   <Hospital className="w-4.5 h-4.5" />
+                                </span>
+                              ) : binKind ? (
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                                    binKind === 'all_bins'
+                                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                      : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  <Trash2 className="w-4.5 h-4.5" />
                                 </span>
                               ) : (
                                 <span
@@ -2112,6 +2229,7 @@ export function CalendarHomeView({
                           const ev = occ.event;
                           const isBirthday = ev.category === 'birthday';
                           const isHealth = ev.category === 'health';
+                          const binKind = getBinCollectionKind(ev);
                           const workMeta = getWorkShiftAppearance(ev);
                           const isDayOff = workMeta.isDayOff;
                           const isStarred = isWorkRotaStarred(ev);
@@ -2126,12 +2244,15 @@ export function CalendarHomeView({
                           return (
                             <button
                               key={occ.occurrenceKey}
+                              id={`calendar-event-${ev.id}`}
                               type="button"
                               onClick={() => onEditEvent(ev)}
-                              className={`${inDesktopBar ? 'lg:hidden' : ''} w-full text-left p-2 rounded-xl transition-colors space-y-0.5 ${
-                                isDayOff
-                                  ? 'bg-[#FAF8F2] dark:bg-[#101827] hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] border border-[#ECE6D6]/70 dark:border-[#223250]/70'
-                                  : 'bg-[#FDFBF5] dark:bg-[#111A2B] hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] border border-[#ECE6D6] dark:border-[#223250]'
+                              className={`${inDesktopBar ? 'lg:hidden' : ''} w-full text-left p-2 rounded-xl transition-all duration-300 space-y-0.5 ${
+                                highlightedEventId === ev.id
+                                  ? 'bg-amber-100/90 dark:bg-amber-950/60 ring-2 ring-inset ring-amber-500 shadow-md'
+                                  : isDayOff
+                                    ? 'bg-[#FAF8F2] dark:bg-[#101827] hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] border border-[#ECE6D6]/70 dark:border-[#223250]/70'
+                                    : 'bg-[#FDFBF5] dark:bg-[#111A2B] hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] border border-[#ECE6D6] dark:border-[#223250]'
                               }`}
                             >
                               <div className="flex items-center gap-1.5">
@@ -2143,6 +2264,15 @@ export function CalendarHomeView({
                                 ) : isHealth ? (
                                   <Hospital
                                     className="w-3.5 h-3.5 shrink-0 text-rose-700 dark:text-rose-400"
+                                    aria-hidden="true"
+                                  />
+                                ) : binKind ? (
+                                  <Trash2
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      binKind === 'all_bins'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-700 dark:text-emerald-400'
+                                    }`}
                                     aria-hidden="true"
                                   />
                                 ) : (
@@ -2441,6 +2571,7 @@ export function CalendarHomeView({
                       const ev = occ.event;
                       const isBirthday = ev.category === 'birthday';
                       const isHealth = ev.category === 'health';
+                      const binKind = getBinCollectionKind(ev);
                       const workMeta = getWorkShiftAppearance(ev);
                       const isDayOff = workMeta.isDayOff;
                       const isStarred = isWorkRotaStarred(ev);
@@ -2455,7 +2586,12 @@ export function CalendarHomeView({
                       return (
                         <div
                           key={`${group.iso}_${occ.occurrenceKey}`}
-                          className="flex items-center justify-between gap-3 py-1"
+                          id={`calendar-event-${ev.id}`}
+                          className={`flex items-center justify-between gap-3 py-1 px-2 rounded-xl transition-all duration-300 ${
+                            highlightedEventId === ev.id
+                              ? 'bg-amber-100/90 dark:bg-amber-950/60 ring-2 ring-inset ring-amber-500 shadow-md'
+                              : ''
+                          }`}
                         >
                           <button
                             type="button"
@@ -2482,6 +2618,17 @@ export function CalendarHomeView({
                                 className="w-8 h-8 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0"
                               >
                                 <Hospital className="w-4 h-4" />
+                              </span>
+                            ) : binKind ? (
+                              <span
+                                aria-hidden="true"
+                                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                                  binKind === 'all_bins'
+                                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                    : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                <Trash2 className="w-4 h-4" />
                               </span>
                             ) : (
                               <span

@@ -45,6 +45,7 @@ import {
 import { formatShortDate } from '../utils/dateUtils';
 import { DEFAULT_WORK_SHIFT_HOURS } from '../utils/workRotaUtils';
 import { BankHolidaysSection } from './BankHolidaysSection';
+import { BinCollectionSettingsSection } from './BinCollectionSettingsSection';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MemberAvatar } from './MemberAvatar';
 import { PageHeader } from './PageHeader';
@@ -72,6 +73,8 @@ export function FamilySettingsView({
     accessMembers,
     profiles,
     workRotas,
+    binSettings,
+    binSchedule,
     isOwner,
     theme,
     toggleTheme,
@@ -95,6 +98,7 @@ export function FamilySettingsView({
   const [shareOpen, setShareOpen] = useState(false);
   const [regionalOpen, setRegionalOpen] = useState(false);
   const [bankHolidaysOpen, setBankHolidaysOpen] = useState(false);
+  const [binsOpen, setBinsOpen] = useState(false);
   const [rotasOpen, setRotasOpen] = useState(false);
   const [kitchenOpen, setKitchenOpen] = useState(false);
   const [autoOpenDisplay, setAutoOpenDisplay] = useState<boolean>(() => {
@@ -483,7 +487,7 @@ export function FamilySettingsView({
               maxLength={LIMITS.PROFILE_NAME_MAX}
               value={memberName}
               onChange={(e) => setMemberName(e.target.value)}
-              placeholder="Name (e.g. Maya, Gran, Barnaby)"
+              placeholder="Member name"
               className="sm:col-span-3 px-3 py-2 text-sm bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
             />
             <select
@@ -967,7 +971,7 @@ export function FamilySettingsView({
                     hhDirtyRef.current = true;
                     setCouncilName(e.target.value);
                   }}
-                  placeholder="e.g. Surrey County Council"
+                  placeholder="Enter local council name"
                   className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                 />
               </div>
@@ -985,7 +989,7 @@ export function FamilySettingsView({
                     hhDirtyRef.current = true;
                     setCouncilPostcode(e.target.value.toUpperCase());
                   }}
-                  placeholder="e.g. LS1 1UR"
+                  placeholder="Enter postcode"
                   className="w-full px-3 py-2 text-sm font-mono uppercase bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                 />
               </div>
@@ -1035,6 +1039,49 @@ export function FamilySettingsView({
               </h3>
               <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
                 {activeRegionLabel} · Fetch GOV.UK bank holidays &amp; view saved dates
+              </p>
+            </div>
+            <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+          </button>
+        </section>
+      )}
+
+      {/* Bridgend Bin & Recycling Collection (collapsible wrapper) */}
+      {binsOpen ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-stone-700 dark:text-stone-200">
+              Bin &amp; recycling collection
+            </span>
+            <button
+              type="button"
+              onClick={() => setBinsOpen(false)}
+              className="text-xs font-medium text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-100"
+            >
+              Collapse
+            </button>
+          </div>
+          <BinCollectionSettingsSection />
+        </div>
+      ) : (
+        <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setBinsOpen(true)}
+            aria-expanded={false}
+            className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-[#FDFBF5] dark:hover:bg-[#1C2A45] transition-colors"
+          >
+            <div className="min-w-0">
+              <h3 className="font-display text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                Bin &amp; recycling collection
+              </h3>
+              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                {binSchedule?.address
+                  ? `Bridgend · ${binSchedule.address}`
+                  : binSettings.propertyId
+                    ? `Bridgend property ${binSettings.propertyId} · Recycling weekly, all bins every 2 weeks`
+                    : 'Bridgend bin & recycling lookup · Recycling weekly, all bins every 2 weeks'}
               </p>
             </div>
             <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />

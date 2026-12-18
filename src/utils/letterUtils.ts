@@ -558,7 +558,7 @@ let pdfWorkerConfigured = false;
 
 export async function extractPdfTextLayer(
   file: File,
-  maxPages = 5
+  maxPages: number = LIMITS.LETTER_STORED_PAGES_MAX
 ): Promise<{ text: string; pageCount: number; hasDigitalText: boolean }> {
   const pdfjs = await import('pdfjs-dist');
   if (!pdfWorkerConfigured) {
@@ -572,7 +572,7 @@ export async function extractPdfTextLayer(
   const pdf = await loadingTask.promise;
   try {
     const pageCount = Math.max(1, Math.min(LIMITS.LETTER_PAGE_COUNT_MAX, pdf.numPages || 1));
-    const pagesToRead = Math.min(pageCount, maxPages);
+    const pagesToRead = Math.min(pageCount, Math.max(1, maxPages));
     const pageTexts: string[] = [];
 
     for (let p = 1; p <= pagesToRead; p++) {
@@ -599,7 +599,10 @@ export async function extractPdfTextLayer(
       if (currentLine.length > 0) {
         lines.push(currentLine.join(' ').replace(/\s+/g, ' ').trim());
       }
-      pageTexts.push(lines.filter(Boolean).join('\n'));
+      const pageBody = lines.filter(Boolean).join('\n');
+      if (pageBody) {
+        pageTexts.push(`[Page ${p}]\n${pageBody}`);
+      }
     }
 
     const joined = pageTexts.filter(Boolean).join('\n\n').trim();
@@ -611,8 +614,12 @@ export async function extractPdfTextLayer(
   }
 }
 
-export async function renderPdfFirstPageToJpeg(file: File): Promise<{
-  imageDataUrl: string;
+export async function renderPdfPagesToJpegs(
+  file: File,
+  maxPages: number = LIMITS.LETTER_STORED_PAGES_MAX,
+  onPageProgress?: (rendered: number, totalToRender: number) => void
+): Promise<{
+  pageDataUrls: string[];
   pageCount: number;
 }> {
   const pdfjs = await import('pdfjs-dist');
@@ -629,31 +636,68 @@ export async function renderPdfFirstPageToJpeg(file: File): Promise<{
   const canvas = document.createElement('canvas');
   try {
     const pageCount = Math.max(1, Math.min(LIMITS.LETTER_PAGE_COUNT_MAX, pdf.numPages || 1));
-    const page = await pdf.getPage(1);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const targetScale = Math.min(1.6, maxDim / Math.max(baseViewport.width, baseViewport.height, 1));
-    const viewport = page.getViewport({ scale: Math.max(0.75, targetScale) });
+    const pagesToRender = Math.min(pageCount, Math.max(1, maxPages));
+    const pageDataUrls: string[] = [];
 
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Browser canvas is unavailable.');
+    for (let p = 1; p <= pagesToRender; p++) {
+      onPageProgress?.(p, pagesToRender);
+      const page = await pdf.getPage(p);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const targetScale = Math.min(1.6, maxDim / Math.max(baseViewport.width, baseViewport.height, 1));
+      const viewport = page.getViewport({ scale: Math.max(0.75, targetScale) });
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Browser canvas is unavailable.');
 
-    await page.render({
-      canvasContext: ctx,
-      viewport,
-      canvas,
-    }).promise;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const imageDataUrl = await canvasToCompressedJpegAsync(canvas);
-    return { imageDataUrl, pageCount };
+      await page.render({
+        canvasContext: ctx,
+        viewport,
+        canvas,
+      }).promise;
+
+      const imageDataUrl = await canvasToCompressedJpegAsync(canvas);
+      pageDataUrls.push(imageDataUrl);
+      if (p < pagesToRender) {
+        await yieldToBrowser();
+      }
+    }
+
+    return { pageDataUrls, pageCount };
   } finally {
     releaseCanvas(canvas);
     await loadingTask.destroy();
   }
+}
+
+export async function renderPdfFirstPageToJpeg(file: File): Promise<{
+  imageDataUrl: string;
+  pageCount: number;
+}> {
+  const { pageDataUrls, pageCount } = await renderPdfPagesToJpegs(file, 1);
+  return { imageDataUrl: pageDataUrls[0] || '', pageCount };
+}
+
+export function buildSearchableLetterText(
+  pageTexts: string[],
+  startPageNumber = 1
+): string {
+  const blocks: string[] = [];
+  for (let i = 0; i < pageTexts.length; i++) {
+    const clean = (pageTexts[i] || '').replace(/\r\n/g, '\n').trim();
+    if (!clean) continue;
+    const pageNum = startPageNumber + i;
+    if (/^\[Page\s+\d+\]/i.test(clean)) {
+      blocks.push(clean);
+    } else {
+      blocks.push(`[Page ${pageNum}]\n${clean}`);
+    }
+  }
+  return blocks.join('\n\n').slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX);
 }
 
 export function downloadJpegDataUrl(dataUrl: string, fileName: string): void {
@@ -708,6 +752,91 @@ export function inferLetterCategory(
     return 'appointment';
   }
   return 'other';
+}
+
+export interface LetterSearchMatch {
+  matched: boolean;
+  snippet: string;
+  pageNumber: number | null;
+}
+
+export function findLetterSearchMatch(
+  letter: AppointmentLetter,
+  rawQuery: string
+): LetterSearchMatch {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return { matched: true, snippet: '', pageNumber: null };
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const category = inferLetterCategory(letter);
+  const metaHaystack = [
+    letter.title,
+    letter.hospital,
+    letter.department,
+    letter.patientName,
+    letter.referenceNumber,
+    letter.contactPhone,
+    letter.extractedSummary,
+    LETTER_CATEGORY_LABELS[category],
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase();
+
+  const searchable = letter.searchableText || '';
+  const fullHaystack = `${metaHaystack}\n${searchable.toLowerCase()}`;
+  const allMatch = tokens.every((tok) => fullHaystack.includes(tok));
+  if (!allMatch) {
+    return { matched: false, snippet: '', pageNumber: null };
+  }
+
+  // Prefer finding the snippet inside the full-text body (with page marker), else summary
+  const sourceText = searchable || letter.extractedSummary || '';
+  if (!sourceText) {
+    return { matched: true, snippet: '', pageNumber: null };
+  }
+
+  const lowerSource = sourceText.toLowerCase();
+  let hitIdx = lowerSource.indexOf(q);
+  let hitLen = q.length;
+  if (hitIdx < 0) {
+    for (const tok of tokens) {
+      const idx = lowerSource.indexOf(tok);
+      if (idx >= 0) {
+        hitIdx = idx;
+        hitLen = tok.length;
+        break;
+      }
+    }
+  }
+
+  if (hitIdx < 0) {
+    return { matched: true, snippet: '', pageNumber: null };
+  }
+
+  let pageNumber: number | null = null;
+  if (searchable && sourceText === searchable) {
+    const beforeHit = sourceText.slice(0, hitIdx);
+    const pageMarkers = Array.from(beforeHit.matchAll(/\[Page\s+(\d+)\]/gi));
+    if (pageMarkers.length > 0) {
+      const parsed = Number(pageMarkers[pageMarkers.length - 1][1]);
+      if (Number.isInteger(parsed) && parsed >= 1) {
+        pageNumber = parsed;
+      }
+    }
+  }
+
+  const start = Math.max(0, hitIdx - 38);
+  const end = Math.min(sourceText.length, hitIdx + hitLen + 62);
+  let rawSnippet = sourceText
+    .slice(start, end)
+    .replace(/\[Page\s+\d+\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (start > 0 && rawSnippet) rawSnippet = `…${rawSnippet}`;
+  if (end < sourceText.length && rawSnippet) rawSnippet = `${rawSnippet}…`;
+
+  return { matched: true, snippet: rawSnippet, pageNumber };
 }
 
 /**

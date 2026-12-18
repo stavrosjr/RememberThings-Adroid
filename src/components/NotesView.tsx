@@ -768,8 +768,8 @@ export function NotesView({ onAddReminder }: NotesViewProps) {
               onChange={(e) => setTitle(e.target.value)}
               placeholder={
                 topic === 'pet'
-                  ? 'e.g. Flea & worming treatment, Kennel cough jab, Order kibble...'
-                  : 'e.g. Renew Leo’s passport, Car MOT due, PE kit size 7–8...'
+                  ? 'Pet reminder title'
+                  : 'Reminder title'
               }
               className="flex-1 px-3.5 py-2.5 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
             />

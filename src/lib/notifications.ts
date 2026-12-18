@@ -1,6 +1,7 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications';
 import type { AppView, AppointmentLetter, FamilyEvent, FamilyProfile, ReminderNote, SchoolTimetable } from '../types';
+import { BIN_REMINDER_ID, isBinCollectionEvent } from '../utils/binCollectionUtils';
 import { addDaysISO, getTodayISO, parseISODate } from '../utils/dateUtils';
 import { expandSingleEventOccurrences } from '../utils/recurrenceUtils';
 import { deriveTimetableDayExtrasForDate, isPeKitReminder, type PublicBankHoliday } from '../utils/schoolCalendarUtils';
@@ -333,12 +334,22 @@ export function buildDailyTimelineSummary(params: {
   }
 
   const entries: TimelineEntry[] = [];
+  let hasBinEventToday = false;
 
-  // 1. Events today: Main timed events, Birthdays, and All-Day milestones
+  // 1. Events today: Main timed events, Birthdays, Bin collections, and All-Day milestones
   for (const event of params.events) {
     const occurrences = expandSingleEventOccurrences(event, todayISO, todayISO);
     for (const _occ of occurrences) {
-      if (event.category === 'birthday') {
+      if (isBinCollectionEvent(event)) {
+        hasBinEventToday = true;
+        entries.push({
+          timeMinutes: 9150,
+          displayTime: '🗑️',
+          label: event.title,
+          detail: event.location || undefined,
+          kind: 'school-gear',
+        });
+      } else if (event.category === 'birthday') {
         entries.push({
           timeMinutes: -1, // Highlight birthdays at the very top of the day
           displayTime: '🎂',
@@ -418,8 +429,9 @@ export function buildDailyTimelineSummary(params: {
   for (const rem of params.reminders) {
     if (rem.completed || rem.dueDate !== todayISO) continue;
 
-    // Avoid duplicate PE kit entry if already derived from school timetables
+    // Avoid duplicate PE kit or bin collection entry if already derived above
     if (hasDerivedPe && isPeKitReminder(rem)) continue;
+    if (hasBinEventToday && rem.id === BIN_REMINDER_ID) continue;
 
     const isSchoolTopic = rem.topic === 'school';
     entries.push({

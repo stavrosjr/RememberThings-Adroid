@@ -173,9 +173,14 @@
     display: none !important;
   }
   .printable-letter {
-    position: fixed;
-    inset: 0;
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
     background: white !important;
-    padding: 16px;
+    padding: 12px;
   }
 }

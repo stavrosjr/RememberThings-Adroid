@@ -1703,6 +1703,7 @@ export function parseHospitalLetterText(
     checklist,
     notes: '',
     extractedSummary: summaryLines,
+    searchableText: rawText.trim().slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX),
     confidenceNote,
   };
 }
@@ -1736,15 +1737,69 @@ async function renderPdfPageToTempCanvas(file: File, pageNum = 1): Promise<{ can
   }
 }
 
+export interface OfflineLetterPageSource {
+  file?: File;
+  canvas?: HTMLCanvasElement;
+  dataUrl?: string;
+}
+
+export async function extractTextFromLetterPagesOffline(
+  pages: OfflineLetterPageSource[],
+  startPageNumber = 1,
+  onProgress?: (info: OfflineOcrProgress) => void
+): Promise<string> {
+  const pageTexts: string[] = [];
+  const total = Math.max(1, pages.length);
+
+  for (let i = 0; i < pages.length; i++) {
+    const pageNum = startPageNumber + i;
+    const p = pages[i];
+    const src = p.canvas || p.file || p.dataUrl;
+    if (!src) continue;
+
+    onProgress?.({
+      status: total > 1 ? `Reading page ${pageNum}` : 'Reading letter offline',
+      progress: i / total,
+    });
+
+    const colorCanvas = await createScaledCanvasForOcr(src, { minLongEdge: 1550, maxLongEdge: 2200 });
+    const ocrCanvas = buildContrastOcrCanvas(colorCanvas);
+    try {
+      const { text } = await runOcrOnCanvas(ocrCanvas, PSM.AUTO, (inner) => {
+        onProgress?.({
+          status:
+            total > 1
+              ? `Reading page ${pageNum} (${i + 1}/${total})`
+              : inner.status,
+          progress: (i + inner.progress) / total,
+        });
+      });
+      if (text.trim()) {
+        pageTexts.push(`[Page ${pageNum}]\n${text.trim()}`);
+      }
+    } finally {
+      releaseCanvas(colorCanvas);
+      releaseCanvas(ocrCanvas);
+    }
+  }
+
+  return pageTexts.join('\n\n').slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX);
+}
+
 export async function scanHospitalLetterOffline(
-  input: { file?: File; canvas?: HTMLCanvasElement; dataUrl?: string },
+  input: {
+    file?: File;
+    canvas?: HTMLCanvasElement;
+    dataUrl?: string;
+    pages?: OfflineLetterPageSource[];
+  },
   onProgress?: (info: OfflineOcrProgress) => void,
   mode: 'appointment' | 'archive' = 'appointment'
 ): Promise<{ result: OCRScanResult; usedPdfTextLayer: boolean }> {
   if (input.file && resolveLetterMimeType(input.file) === 'application/pdf') {
     onProgress?.({ status: 'Reading PDF text layer offline', progress: 0.35 });
     try {
-      const pdfText = await extractPdfTextLayer(input.file, 4);
+      const pdfText = await extractPdfTextLayer(input.file, LIMITS.LETTER_STORED_PAGES_MAX);
       if (pdfText.hasDigitalText) {
         onProgress?.({ status: 'Parsed PDF text offline', progress: 1 });
         return {
@@ -1753,21 +1808,44 @@ export async function scanHospitalLetterOffline(
         };
       }
     } catch {
-      // Fall through to canvas OCR of page 1
+      // Fall through to rendered pages / canvas OCR
+    }
+
+    if (input.pages && input.pages.length > 0) {
+      const fullText = await extractTextFromLetterPagesOffline(input.pages, 1, onProgress);
+      return {
+        result: parseHospitalLetterText(fullText, mode),
+        usedPdfTextLayer: false,
+      };
     }
 
     const { canvas } = await renderPdfPageToTempCanvas(input.file, 1);
     const ocrCanvas = buildContrastOcrCanvas(canvas);
     try {
       const { text } = await runOcrOnCanvas(ocrCanvas, PSM.AUTO, onProgress);
+      const tagged = text.trim() ? `[Page 1]\n${text.trim()}` : '';
       return {
-        result: parseHospitalLetterText(text, mode),
+        result: parseHospitalLetterText(tagged, mode),
         usedPdfTextLayer: false,
       };
     } finally {
       releaseCanvas(canvas);
       releaseCanvas(ocrCanvas);
     }
+  }
+
+  if (input.pages && input.pages.length > 0) {
+    const fullText = await extractTextFromLetterPagesOffline(input.pages, 1, onProgress);
+    if (!fullText && !input.canvas && !input.file && !input.dataUrl) {
+      return {
+        result: parseHospitalLetterText('', mode),
+        usedPdfTextLayer: false,
+      };
+    }
+    return {
+      result: parseHospitalLetterText(fullText, mode),
+      usedPdfTextLayer: false,
+    };
   }
 
   const src = input.canvas || input.file || input.dataUrl;
@@ -1779,8 +1857,9 @@ export async function scanHospitalLetterOffline(
   const ocrCanvas = buildContrastOcrCanvas(colorCanvas);
   try {
     const { text } = await runOcrOnCanvas(ocrCanvas, PSM.AUTO, onProgress);
+    const tagged = text.trim() ? `[Page 1]\n${text.trim()}` : '';
     return {
-      result: parseHospitalLetterText(text, mode),
+      result: parseHospitalLetterText(tagged, mode),
       usedPdfTextLayer: false,
     };
   } finally {

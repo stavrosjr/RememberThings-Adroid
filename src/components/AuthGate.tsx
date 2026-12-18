@@ -287,7 +287,7 @@ export function AuthGate() {
                     maxLength={LIMITS.HOUSEHOLD_NAME_MAX}
                     value={familyName}
                     onChange={(e) => setFamilyName(e.target.value)}
-                    placeholder="e.g. The Taylor Family"
+                    placeholder="Enter household name"
                     className="w-full px-3.5 py-2.5 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                   />
                 </div>
@@ -321,7 +321,7 @@ export function AuthGate() {
                       maxLength={LIMITS.COUNCIL_NAME_MAX}
                       value={councilQuery}
                       onChange={(e) => setCouncilQuery(e.target.value)}
-                      placeholder="e.g. LS1 1UR or Surrey"
+                      placeholder="Enter postcode or local council"
                       className="w-full px-3.5 py-2.5 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                   </div>
@@ -433,7 +433,7 @@ export function AuthGate() {
                         setInviteCode(e.target.value.toUpperCase());
                         setInvitePreview(null);
                       }}
-                      placeholder="e.g. K7M4P9Q2W8"
+                      placeholder="Enter invite code"
                       className="flex-1 px-3.5 py-2.5 text-sm font-mono tracking-wider uppercase bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                     <button

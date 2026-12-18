@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.23.1';
+export const APP_VERSION = '1.25.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -23,6 +23,63 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.25.0',
+    changeType: 'minor',
+    date: '18 Dec 2026',
+    title: 'Multi-page hospital letters & full-text archive search',
+    items: [
+      'Added multi-page hospital letter scanning (multi-select images, multi-page PDFs, and incremental Add page by file or camera up to 15 pages per letter) with all-page AI and offline text reading.',
+      'Added an interactive page switcher, clickable page thumbnails, multi-page printing, per-page downloads, and the ability to append or remove extra pages on already saved letters.',
+      'Indexed extracted letter text for full-text word and phrase search in Hospital, surfacing matching page numbers and text snippets right on archived letter cards.',
+    ],
+  },
+  {
+    version: '1.24.3',
+    changeType: 'patch',
+    date: '18 Dec 2026',
+    title: 'Plain descriptive form placeholders across the app',
+    items: [
+      'Replaced sample names, addresses, property IDs, and dummy examples in form placeholders and validation hints with plain labels while keeping saved household bin settings in Firestore.',
+    ],
+  },
+  {
+    version: '1.24.2',
+    changeType: 'patch',
+    date: '18 Dec 2026',
+    title: 'Fix duplicate bin collection date during bank-holiday shifted weeks',
+    items: [
+      'Fixed weekly recycling projection to reuse any portal-confirmed bank-holiday shift in the same week (preventing an extra Friday collection alongside a shifted Sunday collection) and trimmed the Settings preview to the next 4 collections.',
+    ],
+  },
+  {
+    version: '1.24.1',
+    changeType: 'patch',
+    date: '18 Dec 2026',
+    title: 'Resilient Bridgend bin lookup fallback & clearer offline diagnostics',
+    items: [
+      'Added automatic GET fallback retry and non-sticky transient client diagnostics for Bridgend bin lookups so temporary server restarts do not lock an offline error state.',
+    ],
+  },
+  {
+    version: '1.24.0',
+    changeType: 'minor',
+    date: '18 Dec 2026',
+    title: 'Bridgend bin & recycling lookup with Calendar and 7-day bin icons',
+    items: [
+      'Added Bridgend portal rubbish and recycling lookup (default property 100100490265 plus postcode/house search), offline Firestore/local caching, reminders, notifications, and bin icons on Calendar and 7-day views.',
+    ],
+  },
+  {
+    version: '1.23.2',
+    changeType: 'patch',
+    date: '18 Dec 2026',
+    title: 'My Day cleanup, birthday calendar routing & 7-day smart navigation',
+    items: [
+      'Removed the unused Everyone dropdown pill from the My Day header and routed the top birthday quick reminder directly to that date on the Calendar.',
+      'Connected 7-day box items, lessons, PE kit, and Food Tech ingredient actions to jump straight to Calendar, School Timetable (syncing child, day, and Week A/B rotation), or Work shifts with temporary highlight indicators.',
+    ],
+  },
   {
     version: '1.23.1',
     changeType: 'patch',

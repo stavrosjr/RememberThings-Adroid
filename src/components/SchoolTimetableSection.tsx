@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -44,7 +44,7 @@ import {
   type TimetableWeekCode,
   type TimetableWeekStyle,
 } from '../types';
-import { addDaysISO, formatShortDate, makeSafeId } from '../utils/dateUtils';
+import { addDaysISO, diffDaysISO, formatShortDate, makeSafeId } from '../utils/dateUtils';
 import {
   findSchoolDayOffReason,
   getUpcomingLessonDates,
@@ -87,6 +87,12 @@ const TimetableImportModal = lazy(() => import('./TimetableImportModal').then(m 
 
 interface SchoolTimetableSectionProps {
   events: FamilyEvent[];
+  focusRequest?: {
+    dateISO?: string;
+    childId?: string;
+    lessonId?: string;
+    nonce: number;
+  } | null;
 }
 
 interface LessonEditorState {
@@ -113,7 +119,7 @@ function ChildAvatar({
   );
 }
 
-export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) {
+export function SchoolTimetableSection({ events, focusRequest }: SchoolTimetableSectionProps) {
   const {
     profiles,
     timetables,
@@ -167,6 +173,92 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
   const [weekOffset, setWeekOffset] = useState<number>(0);
   const [showBreaksAndReg, setShowBreaksAndReg] = useState(false);
   const [mobileLayout, setMobileLayout] = useState<'day' | 'week'>('day');
+  const [highlightedLessonId, setHighlightedLessonId] = useState<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
+  const skipNextWeekResetRef = useRef(false);
+
+  const clearHighlight = useCallback(() => {
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+      highlightTimeoutRef.current = null;
+    }
+    setHighlightedLessonId(null);
+  }, []);
+
+  useEffect(() => {
+    const handleInteraction = () => {
+      clearHighlight();
+    };
+    window.addEventListener('pointerdown', handleInteraction, { passive: true });
+    window.addEventListener('keydown', handleInteraction, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleInteraction);
+      window.removeEventListener('keydown', handleInteraction);
+    };
+  }, [clearHighlight]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+
+    if (focusRequest.childId && timetables.some((t) => t.childId === focusRequest.childId)) {
+      initialDefaultAppliedRef.current = true;
+      if (selectedKey !== focusRequest.childId) {
+        skipNextWeekResetRef.current = true;
+        setSelectedKey(focusRequest.childId);
+      }
+    }
+
+    if (focusRequest.dateISO) {
+      const weekday = getWeekdayNumber(focusRequest.dateISO);
+      if (weekday && weekday >= 1 && weekday <= 5) {
+        setSelectedDay(weekday as TimetableDayNumber);
+      }
+      try {
+        const targetMon = getMondayOfWeekISO(focusRequest.dateISO);
+        const currMon = getMondayOfWeekISO(todayISO);
+        const offsetWeeks = Math.round(diffDaysISO(targetMon, currMon) / 7);
+        if (Number.isFinite(offsetWeeks)) {
+          setWeekOffset(offsetWeeks);
+        }
+      } catch {
+        // Safe fallback
+      }
+    }
+
+    if (focusRequest.lessonId) {
+      const targetLessonId = focusRequest.lessonId;
+      setHighlightedLessonId(targetLessonId);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedLessonId(null);
+        highlightTimeoutRef.current = null;
+      }, 4500);
+
+      window.setTimeout(() => {
+        const candidates = Array.from(document.querySelectorAll('[data-lesson-id]'));
+        const visibleMatch =
+          candidates.find(
+            (el) =>
+              el.getAttribute('data-lesson-id') === targetLessonId &&
+              (el as HTMLElement).getBoundingClientRect().height > 0
+          ) ??
+          candidates.find((el) => el.getAttribute('data-lesson-id') === targetLessonId);
+        if (visibleMatch) {
+          visibleMatch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 80);
+    }
+  }, [focusRequest, todayISO, timetables]);
 
   useEffect(() => {
     if (prevTodayRef.current === todayISO) return;
@@ -281,7 +373,11 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
 
   // Reset week offset & settings drawer when changing child
   useEffect(() => {
-    setWeekOffset(0);
+    if (skipNextWeekResetRef.current) {
+      skipNextWeekResetRef.current = false;
+    } else {
+      setWeekOffset(0);
+    }
     setSettingsOpen(false);
     setConfirmDelete(false);
     setShareOpen(false);
@@ -1201,7 +1297,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                 maxLength={LIMITS.TIMETABLE_INGREDIENTS_MAX}
                 value={ingredientsDraft}
                 onChange={(e) => setIngredientsDraft(e.target.value)}
-                placeholder={'One per line, e.g.\n100g self-raising flour\n2 eggs\n50g butter'}
+                placeholder="Enter one ingredient per line"
                 aria-label={`Ingredients for ${lesson.subject} on ${formatShortDate(columnDateISO)}`}
                 className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg text-stone-900 dark:text-stone-100 placeholder:text-stone-400 resize-y"
               />
@@ -1309,12 +1405,16 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
       ? hasMatchingKitReminder(tt.childId, kitCue.reminderTitle, dayMeta.short)
       : false;
     const isAddingThis = addingKitKey === `${tt.id}-${lesson.id}`;
+    const isHighlighted = highlightedLessonId === lesson.id;
 
     return (
       <div
+        data-lesson-id={lesson.id}
         key={lesson.id}
-        className={`px-3.5 py-2.5 transition-colors ${
-          isMuted
+        className={`px-3.5 py-2.5 rounded-xl transition-all duration-300 ${
+          isHighlighted
+            ? 'ring-2 ring-brand-500 dark:ring-gold-400 bg-brand-50/90 dark:bg-brand-950/60 shadow-md'
+            : isMuted
             ? 'bg-[#FAF7EE]/70 dark:bg-[#111A2B]/60 text-stone-500 dark:text-stone-400'
             : 'hover:bg-[#FAF7EE] dark:hover:bg-[#1A2742]'
         }`}
@@ -1944,7 +2044,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                         value={editLabel}
                         onChange={(e) => setEditLabel(e.target.value)}
                         maxLength={LIMITS.TIMETABLE_LABEL_MAX}
-                        placeholder="e.g. Year 8 · 8B"
+                        placeholder="Year or class label"
                         className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
                     </div>
@@ -1962,7 +2062,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                         value={editSchool}
                         onChange={(e) => setEditSchool(e.target.value)}
                         maxLength={LIMITS.TIMETABLE_SCHOOL_MAX}
-                        placeholder="e.g. Oakwood High"
+                        placeholder="School name"
                         className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
                     </div>
@@ -2426,12 +2526,16 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                                 )
                               : false;
                             const isAddingThis = addingKitKey === `${activeTimetable.id}-${lsn.id}`;
+                            const isHighlighted = highlightedLessonId === lsn.id;
 
                             return (
                               <div
+                                data-lesson-id={lsn.id}
                                 key={lsn.id}
-                                className={`group rounded-xl border p-2 transition-colors ${
-                                  isMuted
+                                className={`group rounded-xl border p-2 transition-all duration-300 ${
+                                  isHighlighted
+                                    ? 'ring-2 ring-brand-500 dark:ring-gold-400 bg-brand-50/90 dark:bg-brand-950/60 shadow-md border-transparent'
+                                    : isMuted
                                     ? 'bg-[#FAF7EE]/80 dark:bg-[#111A2B]/70 border-[#ECE6D6] dark:border-[#223250]'
                                     : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#2A3D61] hover:border-[#203151]/45 dark:hover:border-[#FFCB15]/55'
                                 }`}
@@ -3064,7 +3168,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                       )
                     }
                     maxLength={LIMITS.TIMETABLE_SUBJECT_MAX}
-                    placeholder="e.g. Maths, Science, PE"
+                    placeholder="Subject name"
                     className="w-full px-3 py-2 text-sm bg-white dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                   />
                 </div>
@@ -3132,7 +3236,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                         )
                       }
                       maxLength={LIMITS.TIMETABLE_ROOM_MAX}
-                      placeholder="e.g. S14, Gym"
+                      placeholder="Room or location"
                       className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -3155,7 +3259,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                         )
                       }
                       maxLength={LIMITS.TIMETABLE_TEACHER_MAX}
-                      placeholder="e.g. Mr Patel"
+                      placeholder="Teacher name"
                       className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -3181,7 +3285,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                         )
                       }
                       maxLength={LIMITS.TIMETABLE_PERIOD_MAX}
-                      placeholder="e.g. P1, AM Reg"
+                      placeholder="Period label"
                       className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -3391,7 +3495,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                                 };
                               });
                             }}
-                            placeholder={'One ingredient per line, e.g.\n100g flour\n2 eggs\n50g butter'}
+                            placeholder="Enter one ingredient per line"
                             aria-label={`Ingredients for ${formatShortDate(activeIngDate)}`}
                             className="w-full px-2.5 py-2 text-xs bg-[#FFFDF8] dark:bg-[#152036] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 resize-y"
                           />
@@ -3740,7 +3844,7 @@ export function SchoolTimetableSection({ events }: SchoolTimetableSectionProps) 
                                   : null
                               );
                             }}
-                            placeholder="e.g. 2 eggs"
+                            placeholder="Ingredient item"
                             className="flex-1 min-w-0 text-xs bg-transparent border-0 p-0 text-stone-900 dark:text-stone-100 focus:ring-0"
                           />
                           <button

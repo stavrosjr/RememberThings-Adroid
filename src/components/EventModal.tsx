@@ -895,10 +895,10 @@ export function EventModal({
                 onChange={(e) => handleBirthdayPersonNameChange(e.target.value)}
                 placeholder={
                   birthdayGroup === 'anniversary'
-                    ? 'e.g. Sarah & Tom'
+                    ? 'Couple or milestone name'
                     : birthdayGroup === 'pet'
-                      ? 'e.g. Biscuit'
-                      : 'e.g. Gran, Auntie Sue, Leo'
+                      ? 'Pet name'
+                      : 'Person name'
                 }
                 className="w-full pt-0.5 text-sm font-medium bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
               />
@@ -921,16 +921,16 @@ export function EventModal({
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={
                   category === 'health'
-                    ? 'e.g. Paediatric ENT Outpatient Clinic'
+                    ? 'Appointment or clinic title'
                     : category === 'sports'
-                      ? 'e.g. Swimming Lesson / U10 Football Match'
+                      ? 'Activity or match title'
                       : category === 'birthday'
-                        ? 'e.g. Gran’s Birthday'
+                        ? 'Birthday or milestone title'
                         : category === 'inset'
-                          ? 'e.g. Primary School Inset Day'
+                          ? 'Inset day title'
                           : category === 'other'
-                            ? (OTHER_EVENT_OPTIONS.find((o) => o.id === otherSubType)?.placeholder || 'e.g. Vet checkup, plumber visit...')
-                            : 'e.g. Ruby’s School Play'
+                            ? (OTHER_EVENT_OPTIONS.find((o) => o.id === otherSubType)?.placeholder || 'Event title')
+                            : 'Event title'
                 }
                 className="w-full pt-0.5 text-base font-medium bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
               />
@@ -1013,7 +1013,7 @@ export function EventModal({
                     type="text"
                     value={otherCustomLabel}
                     onChange={(e) => setOtherCustomLabel(e.target.value.slice(0, 40))}
-                    placeholder="e.g. Scouts, Volunteering, Gardening..."
+                    placeholder="Custom category label"
                     className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1726] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                   />
                 )}
@@ -1455,12 +1455,12 @@ export function EventModal({
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder={
                     category === 'health'
-                      ? 'e.g. Royal London Hospital, Floor 2'
+                      ? 'Hospital or clinic location'
                       : category === 'sports'
-                        ? 'e.g. Leisure Centre Pool / Pitch 4'
+                        ? 'Venue or pitch location'
                         : showSchoolSelector
-                          ? 'e.g. St. Mary’s School, Main Hall'
-                          : 'e.g. McArthur Glen, Home...'
+                          ? 'School or venue location'
+                          : 'Event location'
                   }
                   className="w-full pt-0.5 text-sm font-medium bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                 />
@@ -1533,7 +1533,7 @@ export function EventModal({
                     maxLength={LIMITS.EVENT_CLINICIAN_MAX}
                     value={clinician}
                     onChange={(e) => setClinician(e.target.value)}
-                    placeholder="e.g. Dr Patel · Eye Clinic"
+                    placeholder="Doctor or clinic department"
                     className="w-full pt-0.5 text-sm bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                   />
                 </div>
@@ -1547,7 +1547,7 @@ export function EventModal({
                     maxLength={LIMITS.EVENT_REFERENCE_MAX}
                     value={referenceNumber}
                     onChange={(e) => setReferenceNumber(e.target.value)}
-                    placeholder="e.g. UBRN / clinic ref"
+                    placeholder="Booking or clinic reference"
                     className="w-full pt-0.5 text-sm font-mono tabular-nums bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                   />
                 </div>
@@ -1605,7 +1605,7 @@ export function EventModal({
                     max={LIMITS.BIRTH_YEAR_MAX}
                     value={birthYear}
                     onChange={(e) => setBirthYear(e.target.value)}
-                    placeholder="e.g. 2018"
+                    placeholder="YYYY"
                     className="w-full pt-0.5 text-sm tabular-nums bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                   />
                 </div>
@@ -1725,7 +1725,7 @@ export function EventModal({
                         setNewChildName('');
                       }
                     }}
-                    placeholder={isSchoolRelated ? "Child's name" : 'Name (e.g. Sarah, Biscuit)'}
+                    placeholder={isSchoolRelated ? "Child's name" : 'Member or pet name'}
                     aria-label={isSchoolRelated ? "New child's name" : 'New member or pet name'}
                     className="flex-1 min-w-[130px] px-3 py-1.5 text-xs bg-white dark:bg-[#111A2B] border border-brand-600 rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
                   />
@@ -1946,11 +1946,11 @@ export function EventModal({
                 }}
                 placeholder={
                   category === 'health'
-                    ? 'e.g. Bring appointment letter, red book...'
+                    ? 'Add clinic item or reminder...'
                     : category === 'sports'
-                      ? 'e.g. Pack shin pads, water bottle...'
+                      ? 'Add kit or equipment item...'
                       : category === 'birthday'
-                        ? 'e.g. Buy card, wrap present...'
+                        ? 'Add card, gift, or task...'
                         : 'Add something to pack or remember...'
                 }
                 className="flex-1 px-3 py-2 text-xs bg-white dark:bg-[#111A2B] border border-[#E3DCB8] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-brand-700 dark:focus:border-gold-400"

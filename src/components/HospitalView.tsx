@@ -27,10 +27,12 @@ import {
 } from '../utils/dateUtils';
 import {
   LETTER_CATEGORY_LABELS,
+  findLetterSearchMatch,
   getEffectiveLetterDate,
   inferLetterCategory,
   isSafeJpegDataUrl,
   sortLettersByDate,
+  type LetterSearchMatch,
 } from '../utils/letterUtils';
 import { MemberAvatar, MemberAvatarSelector, MemberAvatarStack } from './MemberAvatar';
 import { PageHeader } from './PageHeader';
@@ -128,13 +130,14 @@ export function HospitalView({
       .sort((a, b) => b.startDate.localeCompare(a.startDate));
   }, [healthEvents, todayISO]);
 
-  const filteredLetters = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  const { filteredLetters, searchMatchMap } = useMemo(() => {
+    const q = query.trim();
     const selectedProfileName =
       selectedMemberId !== 'all'
         ? (profileMap.get(selectedMemberId)?.name || '').trim().toLowerCase()
         : '';
 
+    const matchMap = new Map<string, LetterSearchMatch>();
     const matching = letters.filter((l) => {
       if (selectedMemberId !== 'all') {
         const linked = l.eventId ? events.find((e) => e.id === l.eventId) : undefined;
@@ -154,18 +157,16 @@ export function HospitalView({
       if (letterScope === 'archive' && category === 'appointment') return false;
 
       if (!q) return true;
-      return (
-        l.title.toLowerCase().includes(q) ||
-        l.hospital.toLowerCase().includes(q) ||
-        l.department.toLowerCase().includes(q) ||
-        l.patientName.toLowerCase().includes(q) ||
-        l.referenceNumber.toLowerCase().includes(q) ||
-        l.extractedSummary.toLowerCase().includes(q) ||
-        LETTER_CATEGORY_LABELS[category].toLowerCase().includes(q)
-      );
+      const m = findLetterSearchMatch(l, q);
+      if (!m.matched) return false;
+      matchMap.set(l.id, m);
+      return true;
     });
 
-    return sortLettersByDate(matching, letterSortOrder);
+    return {
+      filteredLetters: sortLettersByDate(matching, letterSortOrder),
+      searchMatchMap: matchMap,
+    };
   }, [letters, query, selectedMemberId, profileMap, events, letterScope, letterSortOrder]);
 
   const totalUpcomingCount = useMemo(
@@ -308,6 +309,7 @@ export function HospitalView({
     const hasImage = isSafeJpegDataUrl(letter.imageDataUrl);
     const category = inferLetterCategory(letter);
     const effectiveDate = getEffectiveLetterDate(letter);
+    const searchMatch = query.trim() ? searchMatchMap.get(letter.id) : undefined;
     const dateLabel = letter.letterDate
       ? `Dated ${formatShortDate(letter.letterDate)}`
       : letter.appointmentDate
@@ -362,12 +364,23 @@ export function HospitalView({
             <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
               {letter.hospital || letter.department || (effectiveDate ? 'Saved record copy' : 'Edit details to add letter date')}
             </p>
+            {searchMatch?.snippet && (
+              <p className="text-[11px] text-brand-800 dark:text-gold-300 bg-brand-50/80 dark:bg-brand-950/40 border border-brand-200/70 dark:border-brand-800/60 rounded-lg px-2 py-1 line-clamp-2 leading-snug">
+                {searchMatch.pageNumber ? (
+                  <span className="font-semibold">Page {searchMatch.pageNumber}: </span>
+                ) : null}
+                {searchMatch.snippet}
+              </p>
+            )}
             <div className="pt-0.5 sm:pt-1 flex items-center justify-between gap-2 text-[11px] text-stone-400 dark:text-stone-500 tabular-nums">
               <span className="truncate">
-                {letter.referenceNumber
-                  ? `Ref ${letter.referenceNumber}`
-                  : `${letter.pageCount} ${letter.pageCount === 1 ? 'page' : 'pages'}`}
-                {hasLinkedEvent ? ' · Linked' : ''}
+                {[
+                  letter.pageCount > 1 ? `${letter.pageCount} pages` : '',
+                  letter.referenceNumber ? `Ref ${letter.referenceNumber}` : letter.pageCount === 1 ? '1 page' : '',
+                  hasLinkedEvent ? 'Linked' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
               <span className="inline-flex items-center gap-0.5 font-medium text-brand-700 dark:text-gold-400 shrink-0 group-hover:underline">
                 Open
@@ -449,7 +462,7 @@ export function HospitalView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search clinic, clinician, ref..."
+              placeholder="Search letters, words, clinic, ref..."
               aria-label="Search hospital appointments and letters"
               className="w-full pl-9 pr-3 py-1.5 min-h-[38px] text-sm bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
             />

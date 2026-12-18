@@ -54,13 +54,18 @@ import {
   LIMITS,
   PATTERNS,
   type AppointmentLetter,
+  type AppointmentLetterPage,
   type BankHolidayRegion,
+  type BinCollectionOccurrence,
+  type BinScheduleCacheDoc,
+  type BridgendLookupResult,
   type ChecklistItem,
   type EventCategory,
   type FamilyEvent,
   type FamilyProfile,
   type Household,
   type HouseholdAccessMember,
+  type HouseholdBinSettings,
   type LetterCategory,
   type MemberColor,
   type MemberRole,
@@ -78,6 +83,24 @@ import {
   type WorkRotaImportUndoSnapshot,
   type WorkShiftDefaults,
 } from '../types';
+import {
+  BIN_CACHE_TTL_MS,
+  BIN_EVENT_ID_PREFIX,
+  BIN_REMINDER_ID,
+  BIN_SCHEDULE_DOC_ID,
+  BRIDGEND_PORTAL_ORIGIN,
+  DEFAULT_BRIDGEND_PROPERTY_ID,
+  buildBinEventId,
+  encodeBinEventSourceTag,
+  fetchBridgendBinCollection,
+  formatBinCollectionTitle,
+  isBinCollectionEvent,
+  normalizeBinSettings,
+  projectBridgendCollections,
+  readBinScheduleCache,
+  sanitizeServicesList,
+  writeBinScheduleCache,
+} from '../utils/binCollectionUtils';
 import { resolveMemberColorHex, sanitizeMemberColor } from '../data/categories';
 import { deriveInitials, generateInviteCode, getTodayISO, makeSafeId } from '../utils/dateUtils';
 import {
@@ -147,6 +170,7 @@ export interface LetterDraftInput {
   fileName: string;
   pageCount: number;
   imageDataUrl: string;
+  extraPages?: string[];
   patientName: string;
   hospital: string;
   department: string;
@@ -156,6 +180,7 @@ export interface LetterDraftInput {
   referenceNumber: string;
   contactPhone: string;
   extractedSummary: string;
+  searchableText?: string;
 }
 
 export interface LetterMetadataPatch {
@@ -240,6 +265,10 @@ interface FamilyContextValue {
   workRotas: WorkRotaConfig[];
   lastWorkRotaUndoSnapshot: WorkRotaImportUndoSnapshot | null;
   publicBankHolidays: PublicBankHoliday[];
+  binSettings: HouseholdBinSettings;
+  binSchedule: BinScheduleCacheDoc | null;
+  binSyncing: boolean;
+  binLookupResult: BridgendLookupResult | null;
   letters: AppointmentLetter[];
   lettersLoading: boolean;
   lettersLoaded: boolean;
@@ -272,6 +301,14 @@ interface FamilyContextValue {
     councilName?: string;
     councilPostcode?: string;
   }) => Promise<void>;
+  updateBinSettings: (patch: Partial<HouseholdBinSettings>) => Promise<void>;
+  syncBinCollections: (opts?: {
+    propertyId?: string;
+    postcode?: string;
+    house?: string;
+    saveAsDefault?: boolean;
+    silent?: boolean;
+  }) => Promise<BridgendLookupResult>;
   addProfile: (input: ProfileDraftInput) => Promise<string | undefined>;
   updateProfile: (profileId: string, input: ProfileDraftInput) => Promise<void>;
   deleteProfile: (profileId: string) => Promise<void>;
@@ -304,6 +341,16 @@ interface FamilyContextValue {
   deleteReminder: (reminderId: string) => Promise<void>;
   loadLetters: (force?: boolean) => Promise<void>;
   getLetterById: (letterId: string) => Promise<AppointmentLetter | null>;
+  getLetterPages: (letterId: string, force?: boolean) => Promise<AppointmentLetterPage[]>;
+  appendLetterPages: (
+    letterId: string,
+    newPageDataUrls: string[],
+    additionalSearchableText?: string
+  ) => Promise<{ pages: AppointmentLetterPage[]; letter: AppointmentLetter } | null>;
+  removeLetterPage: (
+    letterId: string,
+    pageId: string
+  ) => Promise<{ pages: AppointmentLetterPage[]; letter: AppointmentLetter } | null>;
   saveEventWithLetter: (
     eventInput: EventDraftInput,
     letterInput: LetterDraftInput
@@ -416,16 +463,31 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const [lastWorkRotaUndoSnapshot, setLastWorkRotaUndoSnapshot] =
     useState<WorkRotaImportUndoSnapshot | null>(null);
   const [publicBankHolidays, setPublicBankHolidays] = useState<PublicBankHoliday[]>([]);
+  const [binSchedule, setBinSchedule] = useState<BinScheduleCacheDoc | null>(null);
+  const [binSyncing, setBinSyncing] = useState(false);
+  const [binLookupResult, setBinLookupResult] = useState<BridgendLookupResult | null>(null);
+  const binAutoSyncAttemptedRef = useRef<string>('');
+  const eventsRef = useRef<FamilyEvent[]>([]);
+  const remindersRef = useRef<ReminderNote[]>([]);
   const [letters, setLetters] = useState<AppointmentLetter[]>([]);
   const [lettersLoading, setLettersLoading] = useState(false);
   const [lettersLoaded, setLettersLoaded] = useState(false);
   const letterCacheRef = useRef<Map<string, AppointmentLetter>>(new Map());
+  const letterPagesCacheRef = useRef<Map<string, AppointmentLetterPage[]>>(new Map());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const lastSyncErrorToastAtRef = useRef<number>(0);
   const [googleCalendarConnected, setGoogleCalendarConnected] = useState<boolean>(
     () => getGoogleAccessToken() !== null
   );
+
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
+
+  useEffect(() => {
+    remindersRef.current = reminders;
+  }, [reminders]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
@@ -535,9 +597,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         setTimetables([]);
         setWorkRotas([]);
         setLastWorkRotaUndoSnapshot(null);
+        setBinSchedule(null);
+        setBinLookupResult(null);
+        binAutoSyncAttemptedRef.current = '';
         setLetters([]);
         setLettersLoaded(false);
         letterCacheRef.current.clear();
+        letterPagesCacheRef.current.clear();
         setHouseholdLoading(false);
         setDataLoading(false);
       }
@@ -979,16 +1045,25 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       setReminders([]);
       setTimetables([]);
       setWorkRotas([]);
+      setBinSchedule(null);
+      setBinLookupResult(null);
       setLetters([]);
       setLettersLoaded(false);
       letterCacheRef.current.clear();
+      letterPagesCacheRef.current.clear();
       setDataLoading(false);
       return;
+    }
+
+    const cachedBins = readBinScheduleCache(householdId);
+    if (cachedBins) {
+      setBinSchedule(cachedBins);
     }
 
     setLetters([]);
     setLettersLoaded(false);
     letterCacheRef.current.clear();
+    letterPagesCacheRef.current.clear();
 
     setDataLoading(true);
     let hhReady = false;
@@ -1015,6 +1090,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             bankHolidayRegion: (d.bankHolidayRegion as BankHolidayRegion) || 'england-and-wales',
             councilName: String(d.councilName || ''),
             councilPostcode: String(d.councilPostcode || ''),
+            binSettings: normalizeBinSettings(d.binSettings),
           });
         } else {
           setHousehold(null);
@@ -1310,6 +1386,51 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
+    const binSchedulePath = `${householdRoot}/${householdId}/binSchedules/${BIN_SCHEDULE_DOC_ID}`;
+    const unsubBinSchedule = onSnapshot(
+      doc(db, householdRoot, householdId, 'binSchedules', BIN_SCHEDULE_DOC_ID),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const services = sanitizeServicesList(data.services);
+        const occurrences = projectBridgendCollections(services);
+        const docData: BinScheduleCacheDoc = {
+          id: snap.id,
+          householdId: String(data.householdId || householdId),
+          provider: 'bridgend',
+          propertyId:
+            typeof data.propertyId === 'string' && data.propertyId
+              ? data.propertyId
+              : DEFAULT_BRIDGEND_PROPERTY_ID,
+          postcode: String(data.postcode || ''),
+          house: String(data.house || ''),
+          address: String(data.address || ''),
+          portalUrl:
+            typeof data.portalUrl === 'string' && PATTERNS.HTTP_URL.test(data.portalUrl)
+              ? data.portalUrl
+              : `${BRIDGEND_PORTAL_ORIGIN}/property/${DEFAULT_BRIDGEND_PROPERTY_ID}`,
+          fetchedAt: String(data.fetchedAt || ''),
+          lastStatus: String(data.lastStatus || ''),
+          lastDiagnosticCode: String(data.lastDiagnosticCode || ''),
+          lastError: String(data.lastError || ''),
+          services,
+          occurrences,
+          updatedBy: String(data.updatedBy || ''),
+        };
+        setBinSchedule(docData);
+        if (services.length > 0) {
+          writeBinScheduleCache(householdId, docData);
+        }
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, binSchedulePath);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    );
+
     return () => {
       unsubHousehold();
       unsubAccess();
@@ -1318,6 +1439,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       unsubReminders();
       unsubTimetables();
       unsubWorkRotas();
+      unsubBinSchedule();
     };
   }, [authReady, userUid, householdRoot, householdId, showToast]);
 
@@ -1944,6 +2066,409 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     },
     [household, householdRoot, showToast]
   );
+
+  const binSettings = useMemo(
+    () => normalizeBinSettings(household?.binSettings),
+    [household?.binSettings]
+  );
+
+  const updateBinSettings: FamilyContextValue['updateBinSettings'] = useCallback(
+    async (patch) => {
+      if (!household) return;
+      const merged = normalizeBinSettings({
+        ...normalizeBinSettings(household.binSettings),
+        ...patch,
+      });
+      const path = `${householdRoot}/${household.id}`;
+      try {
+        await updateDoc(doc(db, path), {
+          binSettings: merged,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [household, householdRoot]
+  );
+
+  const reconcileBinEventsAndReminder = useCallback(
+    async (
+      occurrences: BinCollectionOccurrence[],
+      propertyId: string,
+      address: string,
+      portalUrl: string
+    ) => {
+      if (!user || !household || occurrences.length === 0) return;
+      const todayISO = getTodayISO();
+      const upcoming = occurrences.filter((occ) => occ.date >= todayISO).slice(0, 14);
+      if (upcoming.length === 0) return;
+
+      const existingEvents = eventsRef.current;
+      const existingById = new Map(existingEvents.map((ev) => [ev.id, ev]));
+      const desiredIds = new Set<string>();
+      const now = serverTimestamp();
+      const ops: Array<
+        | { kind: 'set'; refPath: string; data: Record<string, unknown> }
+        | { kind: 'update'; refPath: string; data: Record<string, unknown> }
+        | { kind: 'delete'; refPath: string }
+      > = [];
+
+      const cleanLocation = (address || '').trim().slice(0, LIMITS.EVENT_LOCATION_MAX);
+      const cleanPortalUrl = PATTERNS.HTTP_URL.test(portalUrl)
+        ? portalUrl.slice(0, LIMITS.EVENT_SOURCE_URL_MAX)
+        : '';
+
+      for (const occ of upcoming) {
+        const eventId = buildBinEventId(propertyId, occ.date);
+        desiredIds.add(eventId);
+        const title = formatBinCollectionTitle(occ.kind).slice(0, LIMITS.EVENT_TITLE_MAX);
+        const sourceTag = encodeBinEventSourceTag(occ.kind, propertyId);
+        const notes = occ.note.slice(0, LIMITS.EVENT_NOTES_MAX);
+        const existing = existingById.get(eventId);
+        const refPath = `${householdRoot}/${household.id}/events/${eventId}`;
+
+        if (existing) {
+          const changed =
+            existing.title !== title ||
+            existing.startDate !== occ.date ||
+            existing.endDate !== occ.date ||
+            existing.sourceTag !== sourceTag ||
+            existing.location !== cleanLocation ||
+            existing.notes !== notes ||
+            existing.sourceUrl !== cleanPortalUrl;
+          if (changed) {
+            ops.push({
+              kind: 'update',
+              refPath,
+              data: {
+                title,
+                category: 'other',
+                startDate: occ.date,
+                endDate: occ.date,
+                allDay: true,
+                startTime: '',
+                endTime: '',
+                memberIds: [],
+                location: cleanLocation,
+                sourceTag,
+                sourceUrl: cleanPortalUrl,
+                notes,
+                updatedAt: now,
+              },
+            });
+          }
+        } else {
+          ops.push({
+            kind: 'set',
+            refPath,
+            data: {
+              householdId: household.id,
+              title,
+              category: 'other',
+              startDate: occ.date,
+              endDate: occ.date,
+              allDay: true,
+              startTime: '',
+              endTime: '',
+              memberIds: [],
+              location: cleanLocation,
+              clinician: '',
+              recurrence: 'none',
+              recurrenceConfig: null,
+              birthYear: null,
+              childcareNeeded: false,
+              checklist: [],
+              sourceTag,
+              sourceUrl: cleanPortalUrl,
+              notes,
+              letterId: '',
+              referenceNumber: '',
+              createdBy: user.uid,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+        }
+      }
+
+      // Remove outdated future Bridgend bin events if dates shifted or property changed
+      for (const ev of existingEvents) {
+        if (isBinCollectionEvent(ev) && ev.startDate >= todayISO && !desiredIds.has(ev.id)) {
+          ops.push({
+            kind: 'delete',
+            refPath: `${householdRoot}/${household.id}/events/${ev.id}`,
+          });
+        }
+      }
+
+      // Maintain a single rolling next-collection ReminderNote for Notes/Reminders & My Day
+      const nextOcc = upcoming[0];
+      if (nextOcc) {
+        const remTitle = (
+          nextOcc.kind === 'all_bins'
+            ? 'Put out all bins (Recycling & Refuse)'
+            : 'Put out recycling bins'
+        ).slice(0, LIMITS.REMINDER_TITLE_MAX);
+        const remNotes = [
+          address ? `Address: ${address}` : '',
+          nextOcc.note,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, LIMITS.REMINDER_NOTES_MAX);
+        const remPath = `${householdRoot}/${household.id}/reminders/${BIN_REMINDER_ID}`;
+        const existingRem = remindersRef.current.find((r) => r.id === BIN_REMINDER_ID);
+        if (existingRem) {
+          const remChanged =
+            existingRem.dueDate !== nextOcc.date ||
+            existingRem.title !== remTitle ||
+            existingRem.notes !== remNotes ||
+            (existingRem.dueDate < nextOcc.date && existingRem.completed);
+          if (remChanged) {
+            ops.push({
+              kind: 'update',
+              refPath: remPath,
+              data: {
+                title: remTitle,
+                topic: 'home',
+                dueDate: nextOcc.date,
+                completed: existingRem.dueDate === nextOcc.date ? existingRem.completed : false,
+                notes: remNotes,
+                updatedAt: now,
+              },
+            });
+          }
+        } else {
+          ops.push({
+            kind: 'set',
+            refPath: remPath,
+            data: {
+              householdId: household.id,
+              title: remTitle,
+              topic: 'home',
+              dueDate: nextOcc.date,
+              pinned: false,
+              completed: false,
+              memberIds: [],
+              notes: remNotes,
+              recurrence: 'none',
+              recurrenceConfig: null,
+              recurrenceCompleted: 0,
+              createdBy: user.uid,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+        }
+      }
+
+      if (ops.length === 0) return;
+
+      const CHUNK_SIZE = 300;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const op of chunk) {
+          const ref = doc(db, op.refPath);
+          if (op.kind === 'set') batch.set(ref, op.data);
+          else if (op.kind === 'update') batch.update(ref, op.data);
+          else batch.delete(ref);
+        }
+        await batch.commit();
+      }
+    },
+    [user, household, householdRoot]
+  );
+
+  const syncBinCollections: FamilyContextValue['syncBinCollections'] = useCallback(
+    async (opts) => {
+      const targetProp = (opts?.propertyId ?? '').trim();
+      const targetPostcode = (opts?.postcode ?? '').trim().toUpperCase();
+      const targetHouse = (opts?.house ?? '').trim();
+      const effectiveProp =
+        targetProp ||
+        (!targetPostcode && !targetHouse ? binSettings.propertyId || DEFAULT_BRIDGEND_PROPERTY_ID : '');
+      const saveAsDefault = opts?.saveAsDefault !== false;
+      const silent = Boolean(opts?.silent);
+
+      setBinSyncing(true);
+      if (!silent) {
+        setBinLookupResult(null);
+      }
+      try {
+        const result = await fetchBridgendBinCollection({
+          propertyId: effectiveProp,
+          postcode: targetPostcode,
+          house: targetHouse,
+        });
+        setBinLookupResult(result);
+
+        if (result.ok && result.services.length > 0) {
+          const resolvedPropId = result.propertyId || effectiveProp || DEFAULT_BRIDGEND_PROPERTY_ID;
+          const occurrences = projectBridgendCollections(result.services);
+
+          if (household && user) {
+            const docData: BinScheduleCacheDoc = {
+              id: BIN_SCHEDULE_DOC_ID,
+              householdId: household.id,
+              provider: 'bridgend',
+              propertyId: resolvedPropId,
+              postcode: result.postcode || targetPostcode || binSettings.postcode,
+              house: result.house || targetHouse || binSettings.house,
+              address: result.address || binSettings.address,
+              portalUrl: result.portalUrl,
+              fetchedAt: result.fetchedAt,
+              lastStatus: result.status,
+              lastDiagnosticCode: result.diagnosticCode,
+              lastError: '',
+              services: result.services,
+              occurrences,
+              updatedBy: user.uid,
+            };
+
+            setBinSchedule(docData);
+            writeBinScheduleCache(household.id, docData);
+
+            const scheduleRef = doc(
+              db,
+              householdRoot,
+              household.id,
+              'binSchedules',
+              BIN_SCHEDULE_DOC_ID
+            );
+            await setDoc(scheduleRef, {
+              ...docData,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {
+              // Offline cache already saved to localStorage; Firestore queues when online
+            });
+
+            if (saveAsDefault) {
+              const nextSettings = normalizeBinSettings({
+                ...binSettings,
+                propertyId: resolvedPropId,
+                postcode: docData.postcode,
+                house: docData.house,
+                address: docData.address,
+                lastSyncedAt: result.fetchedAt,
+                lastStatus: result.status,
+                lastDiagnosticCode: result.diagnosticCode,
+                lastError: '',
+              });
+              await updateDoc(doc(db, householdRoot, household.id), {
+                binSettings: nextSettings,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {
+                // ignore offline settings update errors
+              });
+            }
+
+            await reconcileBinEventsAndReminder(
+              occurrences,
+              resolvedPropId,
+              docData.address,
+              docData.portalUrl
+            ).catch(() => {
+              // ignore offline event sync errors
+            });
+          }
+
+          if (!silent) {
+            showToast(
+              `Bridgend bin dates synced (${occurrences.length} upcoming)`,
+              'success'
+            );
+          }
+          return result;
+        }
+
+        // Persist portal-level diagnostics (not transient client offline/network blips)
+        const isTransientClientError =
+          result.diagnosticCode === 'CLIENT_NETWORK_ERROR' ||
+          result.diagnosticCode === 'CLIENT_OFFLINE' ||
+          result.diagnosticCode === 'CLIENT_TIMEOUT';
+        if (household && result.status !== 'ambiguous' && saveAsDefault && !isTransientClientError) {
+          const nextSettings = normalizeBinSettings({
+            ...binSettings,
+            lastStatus: result.status,
+            lastDiagnosticCode: result.diagnosticCode,
+            lastError: result.message,
+          });
+          await updateDoc(doc(db, householdRoot, household.id), {
+            binSettings: nextSettings,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+
+        if (!silent && result.status !== 'ambiguous') {
+          showToast(result.message || 'Could not refresh Bridgend bin dates.', 'error');
+        }
+        return result;
+      } finally {
+        setBinSyncing(false);
+      }
+    },
+    [
+      binSettings,
+      household,
+      householdRoot,
+      reconcileBinEventsAndReminder,
+      showToast,
+      user,
+    ]
+  );
+
+  // Auto-refresh Bridgend bin dates on startup when household loads and cache is missing or stale
+  useEffect(() => {
+    if (!hasHousehold || dataLoading || !household) return;
+    if (binSettings.autoSync === false) return;
+    const propId = binSettings.propertyId || DEFAULT_BRIDGEND_PROPERTY_ID;
+    const attemptKey = `${household.id}|${propId}`;
+    if (binAutoSyncAttemptedRef.current === attemptKey) return;
+
+    const cached = binSchedule || readBinScheduleCache(household.id);
+    const fetchedMs = cached?.fetchedAt ? Date.parse(cached.fetchedAt) : 0;
+    const isFresh =
+      Boolean(cached) &&
+      cached?.propertyId === propId &&
+      Number.isFinite(fetchedMs) &&
+      Date.now() - fetchedMs < BIN_CACHE_TTL_MS &&
+      (cached?.services.length ?? 0) > 0;
+
+    if (isFresh && cached) {
+      binAutoSyncAttemptedRef.current = attemptKey;
+      // Ensure cached occurrences are still projected into calendar if needed
+      const occs = projectBridgendCollections(cached.services);
+      void reconcileBinEventsAndReminder(
+        occs,
+        cached.propertyId,
+        cached.address,
+        cached.portalUrl
+      ).catch(() => {});
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+
+    binAutoSyncAttemptedRef.current = attemptKey;
+    void syncBinCollections({
+      propertyId: propId,
+      saveAsDefault: true,
+      silent: true,
+    });
+  }, [
+    hasHousehold,
+    dataLoading,
+    household,
+    binSettings.autoSync,
+    binSettings.propertyId,
+    binSchedule,
+    reconcileBinEventsAndReminder,
+    syncBinCollections,
+  ]);
 
   const computeUpdatedMemberEmails = useCallback(
     async (
@@ -3214,9 +3739,44 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       referenceNumber: typeof data.referenceNumber === 'string' ? data.referenceNumber : '',
       contactPhone: typeof data.contactPhone === 'string' ? data.contactPhone : '',
       extractedSummary: typeof data.extractedSummary === 'string' ? data.extractedSummary : '',
+      searchableText: typeof data.searchableText === 'string' ? data.searchableText : '',
       createdBy: String(data.createdBy || ''),
     };
   }, []);
+
+  const mapLetterPageDoc = useCallback(
+    (id: string, data: Record<string, unknown>, hhId: string): AppointmentLetterPage | null => {
+      const rawUrl = typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '';
+      const letterId = typeof data.letterId === 'string' ? data.letterId : '';
+      if (!isSafeJpegDataUrl(rawUrl) || !letterId) return null;
+      const pageNum =
+        typeof data.pageNumber === 'number' && data.pageNumber >= 2
+          ? Math.min(LIMITS.LETTER_STORED_PAGES_MAX, Math.trunc(data.pageNumber))
+          : 2;
+      return {
+        id,
+        householdId: String(data.householdId || hhId),
+        letterId,
+        pageNumber: pageNum,
+        mimeType: 'image/jpeg',
+        imageDataUrl: rawUrl,
+        createdBy: String(data.createdBy || ''),
+      };
+    },
+    []
+  );
+
+  const sanitizeExtraLetterPages = (rawUrls: string[] | undefined, maxCount: number): string[] => {
+    if (!Array.isArray(rawUrls) || maxCount <= 0) return [];
+    const clean: string[] = [];
+    for (const url of rawUrls) {
+      if (typeof url === 'string' && isSafeJpegDataUrl(url)) {
+        clean.push(url);
+        if (clean.length >= maxCount) break;
+      }
+    }
+    return clean;
+  };
 
   const buildSanitizedLetterPayload = (
     input: LetterDraftInput,
@@ -3227,6 +3787,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     if (!isSafeJpegDataUrl(input.imageDataUrl)) {
       throw new Error('Scanned copy must be a compressed JPEG under 450 KB.');
     }
+    const validExtraPages = sanitizeExtraLetterPages(
+      input.extraPages,
+      LIMITS.LETTER_STORED_PAGES_MAX - 1
+    );
     const cleanTitle = input.title.trim().slice(0, LIMITS.LETTER_TITLE_MAX) || 'Hospital Letter';
     const cleanFile = input.fileName.trim().slice(0, LIMITS.LETTER_FILENAME_MAX) || 'hospital-letter.jpg';
     const cleanApptDate = PATTERNS.DATE.test(input.appointmentDate.trim()) ? input.appointmentDate.trim() : '';
@@ -3237,25 +3801,36 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     const fallbackCategory: LetterCategory =
       eventId || cleanApptDate ? 'appointment' : 'other';
     const cleanCategory = normalizeLetterCategory(input.letterCategory, fallbackCategory);
-    const pageCount = Math.max(1, Math.min(LIMITS.LETTER_PAGE_COUNT_MAX, Math.trunc(input.pageCount || 1)));
+    const pageCount = Math.max(
+      1 + validExtraPages.length,
+      Math.min(LIMITS.LETTER_PAGE_COUNT_MAX, Math.trunc(input.pageCount || 1))
+    );
+    const searchableText =
+      typeof input.searchableText === 'string'
+        ? input.searchableText.trim().slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX)
+        : '';
     return {
-      householdId: hhId,
-      eventId: eventId && PATTERNS.ID.test(eventId) ? eventId.slice(0, 128) : '',
-      title: cleanTitle,
-      fileName: cleanFile,
-      mimeType: 'image/jpeg' as const,
-      pageCount,
-      imageDataUrl: input.imageDataUrl,
-      patientName: input.patientName.trim().slice(0, LIMITS.LETTER_PATIENT_MAX),
-      hospital: input.hospital.trim().slice(0, LIMITS.LETTER_HOSPITAL_MAX),
-      department: input.department.trim().slice(0, LIMITS.LETTER_DEPARTMENT_MAX),
-      appointmentDate: cleanApptDate,
-      letterDate: cleanLetterDate,
-      letterCategory: cleanCategory,
-      referenceNumber: input.referenceNumber.trim().slice(0, LIMITS.LETTER_REFERENCE_MAX),
-      contactPhone: input.contactPhone.trim().slice(0, LIMITS.LETTER_PHONE_MAX),
-      extractedSummary: input.extractedSummary.trim().slice(0, LIMITS.LETTER_SUMMARY_MAX),
-      createdBy: uid,
+      letterCore: {
+        householdId: hhId,
+        eventId: eventId && PATTERNS.ID.test(eventId) ? eventId.slice(0, 128) : '',
+        title: cleanTitle,
+        fileName: cleanFile,
+        mimeType: 'image/jpeg' as const,
+        pageCount,
+        imageDataUrl: input.imageDataUrl,
+        patientName: input.patientName.trim().slice(0, LIMITS.LETTER_PATIENT_MAX),
+        hospital: input.hospital.trim().slice(0, LIMITS.LETTER_HOSPITAL_MAX),
+        department: input.department.trim().slice(0, LIMITS.LETTER_DEPARTMENT_MAX),
+        appointmentDate: cleanApptDate,
+        letterDate: cleanLetterDate,
+        letterCategory: cleanCategory,
+        referenceNumber: input.referenceNumber.trim().slice(0, LIMITS.LETTER_REFERENCE_MAX),
+        contactPhone: input.contactPhone.trim().slice(0, LIMITS.LETTER_PHONE_MAX),
+        extractedSummary: input.extractedSummary.trim().slice(0, LIMITS.LETTER_SUMMARY_MAX),
+        searchableText,
+        createdBy: uid,
+      },
+      validExtraPages,
     };
   };
 
@@ -3305,6 +3880,74 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [household, householdRoot, mapLetterDoc]
   );
 
+  const getLetterPages = useCallback(
+    async (letterId: string, force = false): Promise<AppointmentLetterPage[]> => {
+      if (!household || !letterId || !PATTERNS.ID.test(letterId)) return [];
+      if (!force) {
+        const cached = letterPagesCacheRef.current.get(letterId);
+        if (cached && cached.every((p) => p.householdId === household.id)) {
+          return cached;
+        }
+      }
+      const path = `${householdRoot}/${household.id}/letterPages`;
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, path),
+            where('householdId', '==', household.id),
+            where('letterId', '==', letterId),
+            limit(LIMITS.LETTER_STORED_PAGES_MAX)
+          )
+        );
+        const mapped = snap.docs
+          .map((d) => mapLetterPageDoc(d.id, d.data() as Record<string, unknown>, household.id))
+          .filter((p): p is AppointmentLetterPage => p !== null)
+          .sort((a, b) => a.pageNumber - b.pageNumber);
+        letterPagesCacheRef.current.set(letterId, mapped);
+        return mapped;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, path);
+        return [];
+      }
+    },
+    [household, householdRoot, mapLetterPageDoc]
+  );
+
+  const queueExtraLetterPages = useCallback(
+    (
+      batch: ReturnType<typeof writeBatch>,
+      hhId: string,
+      letterId: string,
+      extraDataUrls: string[],
+      startingPageNumber: number,
+      uid: string,
+      now: ReturnType<typeof serverTimestamp>
+    ): AppointmentLetterPage[] => {
+      const created: AppointmentLetterPage[] = [];
+      for (let i = 0; i < extraDataUrls.length; i++) {
+        const pageNumber = startingPageNumber + i;
+        const pid = makeSafeId('lpg');
+        const pageRecord: AppointmentLetterPage = {
+          id: pid,
+          householdId: hhId,
+          letterId,
+          pageNumber,
+          mimeType: 'image/jpeg',
+          imageDataUrl: extraDataUrls[i],
+          createdBy: uid,
+        };
+        batch.set(doc(db, householdRoot, hhId, 'letterPages', pid), {
+          ...pageRecord,
+          createdAt: now,
+          updatedAt: now,
+        });
+        created.push(pageRecord);
+      }
+      return created;
+    },
+    [householdRoot]
+  );
+
   const saveEventWithLetter = useCallback(
     async (eventInput: EventDraftInput, letterInput: LetterDraftInput) => {
       if (!user || !household) throw new Error('Sign in required.');
@@ -3320,7 +3963,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const lid = makeSafeId('ltr');
       const now = serverTimestamp();
 
-      const letterCore = buildSanitizedLetterPayload(
+      const { letterCore, validExtraPages } = buildSanitizedLetterPayload(
         {
           ...letterInput,
           title: letterInput.title || title,
@@ -3371,10 +4014,21 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         updatedAt: now,
       });
 
+      const savedExtraPages = queueExtraLetterPages(
+        batch,
+        household.id,
+        lid,
+        validExtraPages,
+        2,
+        user.uid,
+        now
+      );
+
       try {
         await batch.commit();
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
+        letterPagesCacheRef.current.set(lid, savedExtraPages);
         setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
         showToast(`Saved "${title}" with scanned letter`, 'success');
         return { eventId: eid, letterId: lid };
@@ -3382,7 +4036,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, householdRoot, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, showToast]
   );
 
   const attachLetterToEvent = useCallback(
@@ -3391,7 +4045,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!PATTERNS.ID.test(eventId)) throw new Error('Invalid event ID.');
       const lid = makeSafeId('ltr');
       const now = serverTimestamp();
-      const letterCore = buildSanitizedLetterPayload(letterInput, household.id, eventId, user.uid);
+      const { letterCore, validExtraPages } = buildSanitizedLetterPayload(
+        letterInput,
+        household.id,
+        eventId,
+        user.uid
+      );
 
       const batch = writeBatch(db);
       batch.set(doc(db, householdRoot, household.id, 'letters', lid), {
@@ -3399,6 +4058,15 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         createdAt: now,
         updatedAt: now,
       });
+      const savedExtraPages = queueExtraLetterPages(
+        batch,
+        household.id,
+        lid,
+        validExtraPages,
+        2,
+        user.uid,
+        now
+      );
       const eventPatch: Record<string, unknown> = {
         letterId: lid,
         updatedAt: now,
@@ -3412,6 +4080,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         await batch.commit();
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
+        letterPagesCacheRef.current.set(lid, savedExtraPages);
         setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
         showToast('Attached scanned letter to appointment', 'success');
         return lid;
@@ -3419,7 +4088,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, `${householdRoot}/${household.id}/letters/${lid}`);
       }
     },
-    [user, household, householdRoot, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, showToast]
   );
 
   const saveLetterOnly = useCallback(
@@ -3427,16 +4096,33 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!user || !household) throw new Error('Sign in required.');
       const lid = makeSafeId('ltr');
       const now = serverTimestamp();
-      const letterCore = buildSanitizedLetterPayload(letterInput, household.id, '', user.uid);
+      const { letterCore, validExtraPages } = buildSanitizedLetterPayload(
+        letterInput,
+        household.id,
+        '',
+        user.uid
+      );
       const path = `${householdRoot}/${household.id}/letters/${lid}`;
+      const batch = writeBatch(db);
+      batch.set(doc(db, path), {
+        ...letterCore,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const savedExtraPages = queueExtraLetterPages(
+        batch,
+        household.id,
+        lid,
+        validExtraPages,
+        2,
+        user.uid,
+        now
+      );
       try {
-        await setDoc(doc(db, path), {
-          ...letterCore,
-          createdAt: now,
-          updatedAt: now,
-        });
+        await batch.commit();
         const savedLetter: AppointmentLetter = { id: lid, ...letterCore };
         letterCacheRef.current.set(lid, savedLetter);
+        letterPagesCacheRef.current.set(lid, savedExtraPages);
         setLetters((prev) => sortLettersByDate([savedLetter, ...prev.filter((x) => x.id !== lid)]));
         showToast('Saved letter copy to archive', 'success');
         return lid;
@@ -3444,7 +4130,162 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, path);
       }
     },
-    [user, household, householdRoot, showToast]
+    [user, household, householdRoot, queueExtraLetterPages, showToast]
+  );
+
+  const appendLetterPages = useCallback(
+    async (
+      letterId: string,
+      newPageDataUrls: string[],
+      additionalSearchableText?: string
+    ): Promise<{ pages: AppointmentLetterPage[]; letter: AppointmentLetter } | null> => {
+      if (!user || !household || !PATTERNS.ID.test(letterId)) {
+        throw new Error('Sign in required.');
+      }
+      const existing =
+        letters.find((l) => l.id === letterId) ||
+        letterCacheRef.current.get(letterId) ||
+        (await getLetterById(letterId));
+      if (!existing) {
+        throw new Error('Could not find saved letter.');
+      }
+      const existingPages = await getLetterPages(letterId, true);
+      const currentStoredCount = 1 + existingPages.length;
+      const remainingSlots = LIMITS.LETTER_STORED_PAGES_MAX - currentStoredCount;
+      if (remainingSlots <= 0) {
+        throw new Error(`Maximum ${LIMITS.LETTER_STORED_PAGES_MAX} stored pages per letter reached.`);
+      }
+
+      const validNewUrls = sanitizeExtraLetterPages(newPageDataUrls, remainingSlots);
+      if (validNewUrls.length === 0) {
+        throw new Error('No valid compressed JPEG pages to add.');
+      }
+
+      const now = serverTimestamp();
+      const batch = writeBatch(db);
+      const highestPageNum = existingPages.reduce((max, p) => Math.max(max, p.pageNumber), 1);
+      const startPageNumber = Math.max(currentStoredCount, highestPageNum) + 1;
+      const newlyCreated = queueExtraLetterPages(
+        batch,
+        household.id,
+        letterId,
+        validNewUrls,
+        startPageNumber,
+        user.uid,
+        now
+      );
+
+      const allPages = [...existingPages, ...newlyCreated].sort((a, b) => a.pageNumber - b.pageNumber);
+      const newPageCount = Math.max(existing.pageCount, 1 + allPages.length);
+      const extraText = (additionalSearchableText || '').trim();
+      const combinedSearchable = extraText
+        ? [existing.searchableText || '', extraText]
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX)
+        : existing.searchableText || '';
+
+      const parentPath = `${householdRoot}/${household.id}/letters/${letterId}`;
+      batch.update(doc(db, parentPath), {
+        pageCount: newPageCount,
+        searchableText: combinedSearchable,
+        updatedAt: now,
+      });
+
+      try {
+        await batch.commit();
+        const updatedLetter: AppointmentLetter = {
+          ...existing,
+          pageCount: newPageCount,
+          searchableText: combinedSearchable,
+        };
+        letterCacheRef.current.set(letterId, updatedLetter);
+        letterPagesCacheRef.current.set(letterId, allPages);
+        setLetters((prev) =>
+          sortLettersByDate(
+            prev.some((x) => x.id === letterId)
+              ? prev.map((x) => (x.id === letterId ? updatedLetter : x))
+              : [updatedLetter, ...prev]
+          )
+        );
+        showToast(
+          `Added ${newlyCreated.length} ${newlyCreated.length === 1 ? 'page' : 'pages'} to letter`,
+          'success'
+        );
+        return { pages: allPages, letter: updatedLetter };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, parentPath);
+        return null;
+      }
+    },
+    [user, household, householdRoot, letters, getLetterById, getLetterPages, queueExtraLetterPages, showToast]
+  );
+
+  const removeLetterPage = useCallback(
+    async (
+      letterId: string,
+      pageId: string
+    ): Promise<{ pages: AppointmentLetterPage[]; letter: AppointmentLetter } | null> => {
+      if (!user || !household || !PATTERNS.ID.test(letterId) || !PATTERNS.ID.test(pageId)) {
+        return null;
+      }
+      const existing =
+        letters.find((l) => l.id === letterId) ||
+        letterCacheRef.current.get(letterId) ||
+        (await getLetterById(letterId));
+      if (!existing) return null;
+
+      const existingPages = await getLetterPages(letterId, true);
+      const target = existingPages.find((p) => p.id === pageId);
+      if (!target) return null;
+
+      const now = serverTimestamp();
+      const batch = writeBatch(db);
+      batch.delete(doc(db, householdRoot, household.id, 'letterPages', pageId));
+
+      const remaining = existingPages
+        .filter((p) => p.id !== pageId)
+        .map((p, idx) => {
+          const nextNum = idx + 2;
+          if (p.pageNumber !== nextNum) {
+            batch.update(doc(db, householdRoot, household.id, 'letterPages', p.id), {
+              pageNumber: nextNum,
+              updatedAt: now,
+            });
+          }
+          return { ...p, pageNumber: nextNum };
+        });
+
+      const nextPageCount = Math.max(1, 1 + remaining.length);
+      const parentPath = `${householdRoot}/${household.id}/letters/${letterId}`;
+      batch.update(doc(db, parentPath), {
+        pageCount: nextPageCount,
+        updatedAt: now,
+      });
+
+      try {
+        await batch.commit();
+        const updatedLetter: AppointmentLetter = {
+          ...existing,
+          pageCount: nextPageCount,
+        };
+        letterCacheRef.current.set(letterId, updatedLetter);
+        letterPagesCacheRef.current.set(letterId, remaining);
+        setLetters((prev) =>
+          sortLettersByDate(
+            prev.some((x) => x.id === letterId)
+              ? prev.map((x) => (x.id === letterId ? updatedLetter : x))
+              : prev
+          )
+        );
+        showToast('Removed page from letter');
+        return { pages: remaining, letter: updatedLetter };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, parentPath);
+        return null;
+      }
+    },
+    [user, household, householdRoot, letters, getLetterById, getLetterPages, showToast]
   );
 
   const updateLetter = useCallback(
@@ -3520,6 +4361,21 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       if (!household || !PATTERNS.ID.test(letterId)) return;
       const batch = writeBatch(db);
       batch.delete(doc(db, householdRoot, household.id, 'letters', letterId));
+      try {
+        const pagesSnap = await getDocs(
+          query(
+            collection(db, `${householdRoot}/${household.id}/letterPages`),
+            where('householdId', '==', household.id),
+            where('letterId', '==', letterId),
+            limit(LIMITS.LETTER_STORED_PAGES_MAX)
+          )
+        );
+        for (const pDoc of pagesSnap.docs) {
+          batch.delete(pDoc.ref);
+        }
+      } catch {
+        // Ignore page query failure so parent letter deletion still completes
+      }
       const targetEventId =
         linkedEventId ||
         events.find((e) => e.letterId === letterId)?.id ||
@@ -3533,6 +4389,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       try {
         await batch.commit();
         letterCacheRef.current.delete(letterId);
+        letterPagesCacheRef.current.delete(letterId);
         setLetters((prev) => prev.filter((l) => l.id !== letterId));
         showToast('Scanned letter deleted');
       } catch (error) {
@@ -4047,6 +4904,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       workRotas,
       lastWorkRotaUndoSnapshot,
       publicBankHolidays,
+      binSettings,
+      binSchedule,
+      binSyncing,
+      binLookupResult,
       letters,
       lettersLoading,
       lettersLoaded,
@@ -4068,6 +4929,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       linkAccessMemberProfile,
       rotateInviteCode,
       updateHouseholdSettings,
+      updateBinSettings,
+      syncBinCollections,
       addProfile,
       updateProfile,
       deleteProfile,
@@ -4090,6 +4953,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       loadLetters,
       getLetterById,
+      getLetterPages,
+      appendLetterPages,
+      removeLetterPage,
       saveEventWithLetter,
       attachLetterToEvent,
       saveLetterOnly,
@@ -4119,6 +4985,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       workRotas,
       lastWorkRotaUndoSnapshot,
       publicBankHolidays,
+      binSettings,
+      binSchedule,
+      binSyncing,
+      binLookupResult,
       letters,
       lettersLoading,
       lettersLoaded,
@@ -4139,6 +5009,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       linkAccessMemberProfile,
       rotateInviteCode,
       updateHouseholdSettings,
+      updateBinSettings,
+      syncBinCollections,
       addProfile,
       updateProfile,
       deleteProfile,
@@ -4161,6 +5033,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       deleteReminder,
       loadLetters,
       getLetterById,
+      getLetterPages,
+      appendLetterPages,
+      removeLetterPage,
       saveEventWithLetter,
       attachLetterToEvent,
       saveLetterOnly,

@@ -1104,7 +1104,7 @@ export function TimetableImportModal({
                       value={newChildName}
                       onChange={(e) => setNewChildName(e.target.value)}
                       maxLength={LIMITS.PROFILE_NAME_MAX}
-                      placeholder="Child's name (e.g. Oliver)"
+                      placeholder="Child's name"
                       className="flex-1 px-3 py-2 min-h-[40px] text-sm bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                     <div className="flex items-center gap-1.5">
@@ -1149,7 +1149,7 @@ export function TimetableImportModal({
                       value={label}
                       onChange={(e) => setLabel(e.target.value)}
                       maxLength={LIMITS.TIMETABLE_LABEL_MAX}
-                      placeholder="e.g. Year 8 · 8B"
+                      placeholder="Year or class label"
                       className="w-full px-3 py-2 text-sm bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                   </div>
@@ -1166,7 +1166,7 @@ export function TimetableImportModal({
                       value={schoolName}
                       onChange={(e) => setSchoolName(e.target.value)}
                       maxLength={LIMITS.TIMETABLE_SCHOOL_MAX}
-                      placeholder="e.g. Oakwood High"
+                      placeholder="School name"
                       className="w-full px-3 py-2 text-sm bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                     />
                   </div>
@@ -1496,14 +1496,14 @@ export function TimetableImportModal({
                     </button>
                   </div>
                   <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Works offline if you copied text from your photo (Live Text / Google Lens) or SIMS—supports Week A / B, days, times, and <span className="font-medium">Room | Teacher</span> lines like <span className="font-medium">46 | Miss G L Henderson</span>.
+                    Works offline if you copied text from your photo (Live Text / Google Lens) or SIMS—supports Week A / B, days, times, and <span className="font-medium">Room | Teacher</span> lines.
                   </p>
                   <textarea
                     id="tt-paste-text"
                     rows={5}
                     value={pastedText}
                     onChange={(e) => setPastedText(e.target.value)}
-                    placeholder={'WEEK A\nMonday\nScience\n08:55\n09:55\n46 | Miss G L Henderson'}
+                    placeholder="Paste copied timetable text"
                     className="w-full px-3 py-2 text-xs bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                   />
                   <div className="flex justify-end">
@@ -1804,7 +1804,7 @@ export function TimetableImportModal({
                           value={lsn.subject}
                           onChange={(e) => updateLessonField(lsn.id, 'subject', e.target.value)}
                           maxLength={LIMITS.TIMETABLE_SUBJECT_MAX}
-                          placeholder="Subject (e.g. Maths)"
+                          placeholder="Subject name"
                           className="col-span-7 sm:col-span-3 px-2.5 py-1.5 text-xs font-semibold bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg text-stone-900 dark:text-stone-100"
                         />
 

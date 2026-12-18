@@ -17,8 +17,14 @@ import {
   Square,
   Star,
   Stethoscope,
-  Users,
+  Trash2,
 } from 'lucide-react';
+import {
+  BIN_REMINDER_ID,
+  formatBinCollectionTitle,
+  getBinCollectionKind,
+  isBinCollectionEvent,
+} from '../utils/binCollectionUtils';
 import { useFamily } from '../context/FamilyContext';
 import {
   CATEGORY_MAP,
@@ -80,7 +86,16 @@ interface DayPlannerViewProps {
   onEditEvent: (event: FamilyEvent) => void;
   onScanLetter: () => void;
   onViewLetterId: (letterId: string) => void;
-  onNavigate: (view: AppView) => void;
+  onNavigate: (
+    view: AppView,
+    focus?: {
+      dateISO?: string;
+      memberId?: string;
+      childId?: string;
+      lessonId?: string;
+      eventId?: string;
+    }
+  ) => void;
   focusRequest?: { dateISO: string; nonce: number } | null;
 }
 
@@ -257,10 +272,11 @@ export function DayPlannerView({
       });
   }, [filteredEvents, selectedDay]);
 
-  const selectedDayReminders = useMemo(
-    () => openRemindersByDate.get(selectedDay) ?? [],
-    [openRemindersByDate, selectedDay]
-  );
+  const selectedDayReminders = useMemo(() => {
+    const hasBinEvt = selectedDayOccurrences.some((o) => isBinCollectionEvent(o.event));
+    const rems = openRemindersByDate.get(selectedDay) ?? [];
+    return hasBinEvt ? rems.filter((r) => r.id !== BIN_REMINDER_ID) : rems;
+  }, [openRemindersByDate, selectedDay, selectedDayOccurrences]);
 
   const dayChildcareCount = useMemo(
     () => selectedDayOccurrences.filter((o) => o.event.childcareNeeded).length,
@@ -272,6 +288,23 @@ export function DayPlannerView({
     () => (calendarExpanded ? getMondayStartMonthGrid(miniYear, miniMonth) : []),
     [calendarExpanded, miniYear, miniMonth]
   );
+
+  const miniBinByDate = useMemo(() => {
+    const map = new Map<string, 'all_bins' | 'recycling'>();
+    if (!calendarExpanded || miniCells.length === 0) return map;
+    const first = miniCells[0].iso;
+    const last = miniCells[miniCells.length - 1].iso;
+    const miniOccs = expandEventsInRange(filteredEvents, first, last);
+    for (const o of miniOccs) {
+      const kind = getBinCollectionKind(o.event);
+      if (!kind) continue;
+      const prev = map.get(o.startDate);
+      if (prev !== 'all_bins') {
+        map.set(o.startDate, kind);
+      }
+    }
+    return map;
+  }, [calendarExpanded, miniCells, filteredEvents]);
 
   // Derived combined PE kit & active ingredients across next 7 days and selected day
   const timetableExtrasByDay = useMemo(() => {
@@ -325,13 +358,21 @@ export function DayPlannerView({
     }
   };
 
-  const openSchoolTimetables = () => {
+  const openSchoolTimetables = (opts?: {
+    childId?: string;
+    lessonId?: string;
+    dateISO?: string;
+  }) => {
     try {
       sessionStorage.setItem('rt_school_subtab', 'timetable');
     } catch {
       // ignore storage errors
     }
-    onNavigate('school');
+    onNavigate('school', {
+      dateISO: opts?.dateISO || selectedDay,
+      childId: opts?.childId,
+      lessonId: opts?.lessonId,
+    });
   };
 
   // Quick 7-day calendar tap strip
@@ -339,14 +380,28 @@ export function DayPlannerView({
     return Array.from({ length: 7 }, (_, i) => {
       const iso = addDaysISO(todayISO, i);
       const d = parseISODate(iso);
-      const evtCount = weekOccurrences.filter(
+      const dayEvts = weekOccurrences.filter(
         (o) =>
           o.startDate <= iso &&
           o.endDate >= iso &&
           filterOccForDay(o, iso) &&
           !isWorkRotaDayOff(o.event)
-      ).length;
-      const dayOpenRems = openRemindersByDate.get(iso) ?? [];
+      );
+      let binKind: 'all_bins' | 'recycling' | null = null;
+      for (const o of dayEvts) {
+        const k = getBinCollectionKind(o.event);
+        if (k === 'all_bins') {
+          binKind = 'all_bins';
+          break;
+        }
+        if (k === 'recycling') {
+          binKind = 'recycling';
+        }
+      }
+      const evtCount = dayEvts.length;
+      const dayOpenRems = (openRemindersByDate.get(iso) ?? []).filter(
+        (r) => !(binKind && r.id === BIN_REMINDER_ID)
+      );
       const hasPeRem = dayOpenRems.some((r) => isPeKitReminder(r));
       const remCount = dayOpenRems.filter((r) => !isPeKitReminder(r)).length;
       const extras = timetableExtrasByDay.get(iso);
@@ -357,6 +412,7 @@ export function DayPlannerView({
         weekday: i === 0 ? 'Today' : d.toLocaleDateString('en-GB', { weekday: 'short' }),
         dayNum: d.getDate(),
         totalCount: evtCount + remCount + extraCount,
+        binKind,
       };
     });
   }, [weekOccurrences, openRemindersByDate, todayISO, timetableExtrasByDay]);
@@ -392,7 +448,10 @@ export function DayPlannerView({
           if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
           return (a.event.startTime || '').localeCompare(b.event.startTime || '');
         });
-      const dayRems = openRemindersByDate.get(iso) ?? [];
+      const hasBinEvt = dayEvts.some((o) => isBinCollectionEvent(o.event));
+      const dayRems = (openRemindersByDate.get(iso) ?? []).filter(
+        (r) => !(hasBinEvt && r.id === BIN_REMINDER_ID)
+      );
       const dayExtras: TimetableDayExtras =
         timetableExtrasByDay.get(iso) || { peKit: null, ingredients: [] };
       const dayPe = groupPeKitForDay(dayRems, dayExtras.peKit, profileMap, {
@@ -623,8 +682,8 @@ export function DayPlannerView({
           My Day
         </h1>
 
-        {/* Date Stepper Pill + Everyone Dropdown */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+        {/* Date Stepper Pill */}
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex items-center bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-full px-1.5 py-1 text-xs sm:text-sm font-medium text-stone-800 dark:text-stone-200 shadow-2xs">
             <button
               type="button"
@@ -655,12 +714,6 @@ export function DayPlannerView({
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-full px-3 py-1.5 text-xs sm:text-sm font-medium text-stone-800 dark:text-stone-200 shadow-2xs">
-            <Users className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400 shrink-0" />
-            <span>Everyone</span>
-            <ChevronDown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
           </div>
         </div>
 
@@ -708,7 +761,12 @@ export function DayPlannerView({
             {nextBirthday && (
               <button
                 type="button"
-                onClick={() => onEditEvent(nextBirthday.event)}
+                onClick={() =>
+                  onNavigate('calendar', {
+                    dateISO: nextBirthday.nextDate,
+                    eventId: nextBirthday.event.id,
+                  })
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border bg-fuchsia-50 text-fuchsia-900 border-fuchsia-200 dark:bg-fuchsia-950/40 dark:text-fuchsia-200 dark:border-fuchsia-800/60 hover:bg-fuchsia-100/70 transition-colors whitespace-nowrap shrink-0"
               >
                 <Cake className="w-3.5 h-3.5 text-fuchsia-600 dark:text-fuchsia-400 shrink-0" />
@@ -781,12 +839,14 @@ export function DayPlannerView({
             {miniCells.map((cell) => {
               const isToday = cell.iso === todayISO;
               const isSelected = cell.iso === selectedDay;
+              const miniBinKind = miniBinByDate.get(cell.iso);
               return (
                 <button
                   key={cell.iso}
                   type="button"
                   onClick={() => selectDayAndSyncMini(cell.iso)}
-                  className={`min-h-[40px] rounded-xl flex flex-col items-center justify-center text-xs tabular-nums transition-colors ${
+                  title={miniBinKind ? formatBinCollectionTitle(miniBinKind) : undefined}
+                  className={`min-h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-xs tabular-nums transition-colors ${
                     isSelected
                       ? 'bg-[#141E30] dark:bg-gold-500 text-white dark:text-stone-950 font-bold'
                       : isToday
@@ -797,6 +857,18 @@ export function DayPlannerView({
                   }`}
                 >
                   <span>{cell.dayNumber}</span>
+                  {miniBinKind && (
+                    <Trash2
+                      className={`w-2.5 h-2.5 shrink-0 ${
+                        isSelected
+                          ? 'text-current'
+                          : miniBinKind === 'all_bins'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -814,6 +886,7 @@ export function DayPlannerView({
               key={d.iso}
               type="button"
               onClick={() => selectDayAndSyncMini(d.iso)}
+              title={d.binKind ? formatBinCollectionTitle(d.binKind) : undefined}
               className={`min-h-[66px] sm:min-h-[72px] py-2 px-0.5 sm:px-1 rounded-2xl border flex flex-col items-center justify-between transition-all ${
                 active
                   ? 'bg-[#141E30] dark:bg-stone-100 border-[#141E30] dark:border-stone-100 text-white dark:text-stone-950 shadow-sm'
@@ -834,16 +907,32 @@ export function DayPlannerView({
               <span className="text-base sm:text-lg font-display font-bold tabular-nums leading-tight">
                 {d.dayNum}
               </span>
-              <span
-                className={`text-[11px] tabular-nums leading-none font-medium ${
-                  active
-                    ? 'text-white/85 dark:text-stone-950/80'
-                    : d.totalCount > 0
-                      ? 'text-stone-600 dark:text-stone-300'
-                      : 'text-stone-300 dark:text-stone-600'
-                }`}
-              >
-                {d.totalCount > 0 ? d.totalCount : ''}
+              <span className="flex items-center justify-center gap-0.5 min-h-[13px]">
+                {d.binKind && (
+                  <Trash2
+                    className={`w-3 h-3 shrink-0 ${
+                      active
+                        ? d.binKind === 'all_bins'
+                          ? 'text-amber-300 dark:text-amber-700'
+                          : 'text-emerald-300 dark:text-emerald-700'
+                        : d.binKind === 'all_bins'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                    aria-label={formatBinCollectionTitle(d.binKind)}
+                  />
+                )}
+                {d.totalCount > 0 && (
+                  <span
+                    className={`text-[11px] tabular-nums leading-none font-medium ${
+                      active
+                        ? 'text-white/85 dark:text-stone-950/80'
+                        : 'text-stone-600 dark:text-stone-300'
+                    }`}
+                  >
+                    {d.totalCount}
+                  </span>
+                )}
               </span>
             </button>
           );
@@ -953,12 +1042,29 @@ export function DayPlannerView({
                       className="min-w-0 flex-1 text-left group space-y-0.5"
                     >
                       <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                        <span
-                          aria-hidden="true"
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                            isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
-                          }`}
-                        />
+                        {(() => {
+                          const binKind = getBinCollectionKind(ev);
+                          if (binKind) {
+                            return (
+                              <Trash2
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  binKind === 'all_bins'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-emerald-600 dark:text-emerald-400'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            );
+                          }
+                          return (
+                            <span
+                              aria-hidden="true"
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
+                              }`}
+                            />
+                          );
+                        })()}
                         <span className="font-semibold text-stone-900 dark:text-stone-100 text-sm">
                           {title}
                         </span>
@@ -1048,7 +1154,12 @@ export function DayPlannerView({
                   {selectedDayGrouped.peGroup.hasTimetablePe && (
                     <button
                       type="button"
-                      onClick={openSchoolTimetables}
+                      onClick={() =>
+                        openSchoolTimetables({
+                          childId: selectedDayGrouped.peGroup?.childIds[0],
+                          dateISO: selectedDay,
+                        })
+                      }
                       className="text-xs font-medium text-brand-700 dark:text-gold-400 hover:underline"
                     >
                       Timetable
@@ -1083,7 +1194,13 @@ export function DayPlannerView({
                 >
                   <button
                     type="button"
-                    onClick={openSchoolTimetables}
+                    onClick={() =>
+                      openSchoolTimetables({
+                        childId: ing.childId,
+                        lessonId: ing.lessonId,
+                        dateISO: selectedDay,
+                      })
+                    }
                     className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
                   >
                     <ChefHat className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1099,7 +1216,13 @@ export function DayPlannerView({
                   </button>
                   <button
                     type="button"
-                    onClick={openSchoolTimetables}
+                    onClick={() =>
+                      openSchoolTimetables({
+                        childId: ing.childId,
+                        lessonId: ing.lessonId,
+                        dateISO: selectedDay,
+                      })
+                    }
                     className="text-xs font-medium text-brand-700 dark:text-gold-400 hover:underline shrink-0"
                   >
                     Timetable
@@ -1179,7 +1302,7 @@ export function DayPlannerView({
 
             <button
               type="button"
-              onClick={openSchoolTimetables}
+              onClick={() => openSchoolTimetables({ dateISO: selectedDay })}
               className="inline-flex items-center gap-1 text-xs font-medium text-brand-700 dark:text-gold-400 hover:underline whitespace-nowrap shrink-0"
             >
               Timetables
@@ -1277,15 +1400,23 @@ export function DayPlannerView({
                       const roomLabel = formatRoomLabel(lsn.room);
                       const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
                       return (
-                        <div
+                        <button
                           key={lsn.id}
-                          className="px-4 py-2 flex items-baseline gap-3 text-xs"
+                          type="button"
+                          onClick={() =>
+                            openSchoolTimetables({
+                              childId: group.timetable.childId,
+                              lessonId: lsn.id,
+                              dateISO: selectedDay,
+                            })
+                          }
+                          className="w-full text-left px-4 py-2 flex items-baseline gap-3 text-xs hover:bg-[#FAF7EE]/60 dark:hover:bg-[#1A2742]/50 transition-colors group"
                         >
                           <span className="w-[74px] shrink-0 text-stone-500 dark:text-stone-400 tabular-nums">
                             {timeRange || lsn.period || '—'}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <span className="font-semibold text-stone-900 dark:text-stone-100">
+                            <span className="font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400">
                               {lsn.subject}
                             </span>
                             {roomLabel && (
@@ -1301,7 +1432,7 @@ export function DayPlannerView({
                               </span>
                             )}
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -1397,6 +1528,8 @@ export function DayPlannerView({
                           ? 'All day'
                           : ev.startTime;
 
+                      const isWork = isWorkRotaEvent(ev) || ev.category === 'work';
+
                       return (
                         <div
                           key={occ.occurrenceKey}
@@ -1404,15 +1537,45 @@ export function DayPlannerView({
                         >
                           <button
                             type="button"
-                            onClick={() => onEditEvent(ev)}
+                            onClick={() => {
+                              if (isWork) {
+                                onNavigate('work', {
+                                  dateISO: group.iso || ev.startDate,
+                                  memberId: ev.memberIds[0],
+                                  eventId: ev.id,
+                                });
+                              } else {
+                                onNavigate('calendar', {
+                                  dateISO: group.iso || ev.startDate,
+                                  eventId: ev.id,
+                                });
+                              }
+                            }}
                             className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
                           >
-                            <span
-                              aria-hidden="true"
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
-                              }`}
-                            />
+                            {(() => {
+                              const binKind = getBinCollectionKind(ev);
+                              if (binKind) {
+                                return (
+                                  <Trash2
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      binKind === 'all_bins'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                );
+                              }
+                              return (
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
+                                  }`}
+                                />
+                              );
+                            })()}
                             <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums w-14 sm:w-16 shrink-0">
                               {timeString}
                             </span>
@@ -1445,11 +1608,16 @@ export function DayPlannerView({
                       <div className="flex items-center justify-between gap-2 py-0.5">
                         <button
                           type="button"
-                          onClick={
-                            group.peGroup.hasTimetablePe
-                              ? openSchoolTimetables
-                              : () => selectDayAndSyncMini(group.iso)
-                          }
+                          onClick={() => {
+                            if (group.peGroup?.hasTimetablePe) {
+                              onNavigate('school', {
+                                dateISO: group.iso,
+                                childId: group.peGroup.childIds[0],
+                              });
+                            } else {
+                              selectDayAndSyncMini(group.iso);
+                            }
+                          }}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
                         >
                           <Shirt className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
@@ -1492,7 +1660,13 @@ export function DayPlannerView({
                         >
                           <button
                             type="button"
-                            onClick={openSchoolTimetables}
+                            onClick={() =>
+                              onNavigate('school', {
+                                dateISO: group.iso,
+                                childId: ing.childId,
+                                lessonId: ing.lessonId,
+                              })
+                            }
                             className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
                           >
                             <ChefHat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1505,7 +1679,13 @@ export function DayPlannerView({
                           </button>
                           <button
                             type="button"
-                            onClick={openSchoolTimetables}
+                            onClick={() =>
+                              onNavigate('school', {
+                                dateISO: group.iso,
+                                childId: ing.childId,
+                                lessonId: ing.lessonId,
+                              })
+                            }
                             className="inline-flex items-center gap-0.5 text-xs font-medium text-stone-500 dark:text-stone-400 hover:text-brand-700 dark:hover:text-gold-400 shrink-0"
                           >
                             <ChevronDown className="w-3 h-3" />
@@ -1526,7 +1706,11 @@ export function DayPlannerView({
                           key={`7day_rem_${rem.id}`}
                           className="flex items-center justify-between gap-2 py-0.5"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('calendar', { dateISO: group.iso })}
+                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                          >
                             <span
                               aria-hidden="true"
                               className="w-2 h-2 rounded-full shrink-0 bg-amber-500 dark:bg-amber-400"
@@ -1534,10 +1718,10 @@ export function DayPlannerView({
                             <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums w-14 sm:w-16 shrink-0">
                               All day
                             </span>
-                            <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 truncate">
+                            <span className="text-xs sm:text-[13px] font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
                               {assignedNames ? `${assignedNames} · ${rem.title}` : rem.title}
                             </span>
-                          </div>
+                          </button>
                           <button
                             type="button"
                             onClick={() => void toggleReminderComplete(rem)}

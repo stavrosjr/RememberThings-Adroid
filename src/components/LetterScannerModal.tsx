@@ -3,11 +3,14 @@ import {
   AlertCircle,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Crop,
   FileText,
   Loader2,
   Plus,
   RotateCcw,
+  Trash2,
   Upload,
   Video,
   X,
@@ -53,7 +56,7 @@ import {
   loadImageFileToCanvas,
   normalizeLetterCategory,
   releaseCanvas,
-  renderPdfFirstPageToJpeg,
+  renderPdfPagesToJpegs,
   resolveLetterMimeType,
 } from '../utils/letterUtils';
 import { DocumentEnhanceStep } from './DocumentEnhanceStep';
@@ -137,6 +140,16 @@ interface LetterScannerModalProps {
 
 type Stage = 'capture' | 'camera' | 'enhance' | 'review';
 
+interface ScannedPageDraft {
+  id: string;
+  imageDataUrl: string;
+  ocrBase64: string;
+  isPdfPage: boolean;
+  hasAppliedFilter: boolean;
+  corners?: QuadCorners;
+  filter: ScanFilterMode;
+}
+
 export function LetterScannerModal({
   open,
   attachToEvent = null,
@@ -147,6 +160,7 @@ export function LetterScannerModal({
   const { profiles, saveEventWithLetter, attachLetterToEvent, saveLetterOnly } = useFamily();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const appendFileInputRef = useRef<HTMLInputElement | null>(null);
   const mobileCameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -154,6 +168,7 @@ export function LetterScannerModal({
   const [stage, setStage] = useState<Stage>('capture');
   const [isDragging, setIsDragging] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [preparingText, setPreparingText] = useState('Preparing compressed letter copy...');
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -162,26 +177,29 @@ export function LetterScannerModal({
   const [ocrNotice, setOcrNotice] = useState('');
   const [confidenceNote, setConfidenceNote] = useState('');
 
-  // Compressed preview stored in Firestore
-  const [imageDataUrl, setImageDataUrl] = useState('');
+  // Multi-page compressed drafts (page 1..15)
+  const [pages, setPages] = useState<ScannedPageDraft[]>([]);
+  const pagesRef = useRef<ScannedPageDraft[]>([]);
+  pagesRef.current = pages;
+  const [activePageIdx, setActivePageIdx] = useState(0);
+  const [enhancePageIdx, setEnhancePageIdx] = useState<number | null>(null);
+  const [cameraAppendMode, setCameraAppendMode] = useState(false);
   const [fileName, setFileName] = useState('appointment-letter.jpg');
-  const [pageCount, setPageCount] = useState(1);
+  const [reportedPageCount, setReportedPageCount] = useState(1);
 
-  // In-memory source canvas for non-destructive document scan enhancement
+  // In-memory source canvas for non-destructive document scan enhancement of a single page
   const [sourceCanvas, setSourceCanvas] = useState<HTMLCanvasElement | null>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [scanCorners, setScanCorners] = useState<QuadCorners | undefined>(undefined);
   const [scanFilter, setScanFilter] = useState<ScanFilterMode>('clean-colour');
   const [enhancePhotos, setEnhancePhotos] = useState<boolean>(() => !isMobileConstrainedDevice());
-  const [isPdfSource, setIsPdfSource] = useState(false);
   const [reopeningEnhance, setReopeningEnhance] = useState(false);
   const [ocrAlreadyRun, setOcrAlreadyRun] = useState(false);
   const [ocrSucceeded, setOcrSucceeded] = useState(false);
   const [scanProgressText, setScanProgressText] = useState('');
   const [scanMethodLabel, setScanMethodLabel] = useState<'offline-pdf' | 'offline-ocr' | 'ai' | ''>('');
-  const [hasAppliedFilter, setHasAppliedFilter] = useState(false);
-  const lastOcrPayloadRef = useRef<{ mimeType: string; dataBase64: string } | null>(null);
-  const lastOfflineSourceRef = useRef<{ file?: File; dataUrl?: string } | null>(null);
+  const [searchableText, setSearchableText] = useState('');
+  const lastPdfFileRef = useRef<File | null>(null);
   const cameraStageRef = useRef<HTMLDivElement | null>(null);
   const [cameraVideoDims, setCameraVideoDims] = useState<{ w: number; h: number } | null>(null);
   const [cameraStageDims, setCameraStageDims] = useState<{ w: number; h: number } | null>(null);
@@ -277,27 +295,29 @@ export function LetterScannerModal({
     setStage('capture');
     setIsDragging(false);
     setPreparing(false);
+    setPreparingText('Preparing compressed letter copy...');
     setScanning(false);
     setSaving(false);
     setZoomed(false);
     setCaptureError('');
     setOcrNotice('');
     setConfidenceNote('');
-    setImageDataUrl('');
+    setPages([]);
+    setActivePageIdx(0);
+    setEnhancePageIdx(null);
+    setCameraAppendMode(false);
     setFileName('appointment-letter.jpg');
-    setPageCount(1);
+    setReportedPageCount(1);
     replaceSourceCanvas(null);
     setScanCorners(undefined);
     setScanFilter('clean-colour');
-    setIsPdfSource(false);
     setReopeningEnhance(false);
     setOcrAlreadyRun(false);
     setOcrSucceeded(false);
     setScanProgressText('');
     setScanMethodLabel('');
-    setHasAppliedFilter(false);
-    lastOcrPayloadRef.current = null;
-    lastOfflineSourceRef.current = null;
+    setSearchableText('');
+    lastPdfFileRef.current = null;
     const nextMode: 'appointment' | 'archive' = attachToEvent ? 'appointment' : initialMode;
     setScanIntent(nextMode);
     setAddToCalendar(!attachToEvent && nextMode === 'appointment');
@@ -449,13 +469,23 @@ export function LetterScannerModal({
       if (ex.referenceNumber) setReferenceNumber(ex.referenceNumber);
       setContactPhone(ex.contactPhone || '');
       setExtractedSummary(ex.extractedSummary || '');
+      if (ex.searchableText) {
+        setSearchableText((prev) =>
+          ex.searchableText && ex.searchableText.length >= prev.length
+            ? ex.searchableText
+            : prev || ex.searchableText || ''
+        );
+      }
       setConfidenceNote(ex.confidenceNote || '');
     },
     [attachToEvent, matchPatientToProfiles, scanIntent, startDate, title]
   );
 
   const runServerOcr = useCallback(
-    async (mimeType: string, dataBase64: string, fallbackJpegBase64?: string) => {
+    async (
+      targetPages: ScannedPageDraft[],
+      pdfFile?: File | null
+    ) => {
       cancelPendingOcr();
       const sessionId = ocrSessionRef.current;
       const controller = new AbortController();
@@ -473,13 +503,16 @@ export function LetterScannerModal({
           }, ms);
         });
 
-      lastOcrPayloadRef.current = { mimeType, dataBase64 };
       setScanning(true);
-      setScanProgressText('Sending copy to AI fallback scanner…');
+      setScanProgressText(
+        targetPages.length > 1
+          ? `Sending ${targetPages.length} pages to AI fallback scanner…`
+          : 'Sending copy to AI fallback scanner…'
+      );
       setOcrNotice('');
       setConfidenceNote('');
       try {
-        const postScan = async (mt: string, b64: string) => {
+        const postScan = async (payloadBody: Record<string, unknown>) => {
           const delays = [2200];
           const maxAttempts = delays.length + 1;
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -494,9 +527,9 @@ export function LetterScannerModal({
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mimeType: mt, dataBase64: b64, mode: scanIntent }),
+                body: JSON.stringify(payloadBody),
               },
-              55_000,
+              60_000,
               controller.signal
             );
             if (isCancelled()) {
@@ -540,23 +573,44 @@ export function LetterScannerModal({
           };
         };
 
-        let { resp, data } = await postScan(mimeType, dataBase64);
-        if (isCancelled()) return;
+        const buildJpegPagesBody = () => {
+          const b64List = targetPages.map((p) => {
+            const previewB64 = p.imageDataUrl.slice(p.imageDataUrl.indexOf(',') + 1);
+            return p.ocrBase64 || previewB64;
+          });
+          const totalBytes = b64List.reduce((acc, s) => acc + Math.floor((s.length * 3) / 4), 0);
+          const safeList =
+            totalBytes > 7_400_000
+              ? targetPages.map((p) => p.imageDataUrl.slice(p.imageDataUrl.indexOf(',') + 1))
+              : b64List;
+          return {
+            pages: safeList.map((dataBase64) => ({ mimeType: 'image/jpeg', dataBase64 })),
+            mode: scanIntent,
+          };
+        };
 
-        // If raw PDF OCR fails, automatically retry with the already-rendered first-page JPEG preview
-        if (
-          (!resp.ok || !data.extracted) &&
-          mimeType === 'application/pdf' &&
-          fallbackJpegBase64 &&
-          fallbackJpegBase64.length >= 100
-        ) {
-          const fallbackAttempt = await postScan('image/jpeg', fallbackJpegBase64);
+        let resp: Response;
+        let data: { ok?: boolean; extracted?: OCRScanResult; error?: string } = {};
+
+        if (pdfFile && targetPages.every((p) => p.isPdfPage)) {
+          const pdfBase64 = await fileToBase64(pdfFile);
+          ({ resp, data } = await postScan({
+            mimeType: 'application/pdf',
+            dataBase64: pdfBase64,
+            mode: scanIntent,
+          }));
           if (isCancelled()) return;
-          if (fallbackAttempt.resp.ok && fallbackAttempt.data.extracted) {
-            resp = fallbackAttempt.resp;
-            data = fallbackAttempt.data;
-            lastOcrPayloadRef.current = { mimeType: 'image/jpeg', dataBase64: fallbackJpegBase64 };
+          if ((!resp.ok || !data.extracted) && targetPages.length > 0) {
+            const fallbackAttempt = await postScan(buildJpegPagesBody());
+            if (isCancelled()) return;
+            if (fallbackAttempt.resp.ok && fallbackAttempt.data.extracted) {
+              resp = fallbackAttempt.resp;
+              data = fallbackAttempt.data;
+            }
           }
+        } else {
+          ({ resp, data } = await postScan(buildJpegPagesBody()));
+          if (isCancelled()) return;
         }
 
         if (!resp.ok || !data.extracted) {
@@ -604,20 +658,34 @@ export function LetterScannerModal({
   );
 
   const runOfflineLetterOcr = useCallback(
-    async (source: { file?: File; canvas?: HTMLCanvasElement; dataUrl?: string }) => {
+    async (
+      targetPages: ScannedPageDraft[],
+      opts?: { pdfFile?: File | null; firstPageCanvas?: HTMLCanvasElement | null }
+    ) => {
       cancelPendingOcr();
       const sessionId = ocrSessionRef.current;
       const isCancelled = () =>
         !mountedRef.current || !openRef.current || ocrSessionRef.current !== sessionId;
 
       setScanning(true);
-      setScanProgressText('Reading letter offline (0 AI quota)…');
+      setScanProgressText(
+        targetPages.length > 1
+          ? `Reading ${targetPages.length} pages offline (0 AI quota)…`
+          : 'Reading letter offline (0 AI quota)…'
+      );
       setOcrNotice('');
       setConfidenceNote('');
       try {
         const { scanHospitalLetterOffline } = await import('../utils/offlineOcr');
+        const pageSources = targetPages.map((p, idx) => ({
+          canvas: idx === 0 && opts?.firstPageCanvas ? opts.firstPageCanvas : undefined,
+          dataUrl: p.imageDataUrl,
+        }));
         const { result, usedPdfTextLayer } = await scanHospitalLetterOffline(
-          source,
+          {
+            file: opts?.pdfFile || undefined,
+            pages: pageSources,
+          },
           (info) => {
             if (isCancelled()) return;
             const pct = Math.max(0, Math.min(100, Math.round(info.progress * 100)));
@@ -675,148 +743,260 @@ export function LetterScannerModal({
     [applyExtractedResult, cancelPendingOcr, scanIntent]
   );
 
+  const appendOfflineOcrForNewPages = useCallback(
+    async (newPages: ScannedPageDraft[], startPageNumber: number) => {
+      if (newPages.length === 0) return;
+      cancelPendingOcr();
+      const sessionId = ocrSessionRef.current;
+      const isCancelled = () =>
+        !mountedRef.current || !openRef.current || ocrSessionRef.current !== sessionId;
+
+      setScanning(true);
+      setScanProgressText(
+        newPages.length > 1
+          ? `Indexing ${newPages.length} added pages offline…`
+          : `Indexing page ${startPageNumber} offline…`
+      );
+      try {
+        const { extractTextFromLetterPagesOffline } = await import('../utils/offlineOcr');
+        const extraText = await extractTextFromLetterPagesOffline(
+          newPages.map((p) => ({ dataUrl: p.imageDataUrl })),
+          startPageNumber,
+          (info) => {
+            if (isCancelled()) return;
+            const pct = Math.max(0, Math.min(100, Math.round(info.progress * 100)));
+            setScanProgressText(pct > 0 ? `${info.status} (${pct}%)…` : `${info.status}…`);
+          }
+        );
+        if (isCancelled()) return;
+        if (extraText) {
+          setSearchableText((prev) =>
+            [prev.trim(), extraText].filter(Boolean).join('\n\n').slice(0, LIMITS.LETTER_SEARCH_TEXT_MAX)
+          );
+        }
+      } catch {
+        // Keep newly attached page images even if OCR text extraction yielded nothing
+      } finally {
+        if (mountedRef.current && ocrSessionRef.current === sessionId) {
+          setScanning(false);
+          setScanProgressText('');
+        }
+      }
+    },
+    [cancelPendingOcr]
+  );
+
   const handleRetryOcr = useCallback(() => {
-    if (scanning) return;
-    if (lastOfflineSourceRef.current) {
-      void runOfflineLetterOcr(lastOfflineSourceRef.current);
-      return;
-    }
-    if (imageDataUrl) {
-      void runOfflineLetterOcr({ dataUrl: imageDataUrl });
-    }
-  }, [imageDataUrl, runOfflineLetterOcr, scanning]);
+    if (scanning || pages.length === 0) return;
+    void runOfflineLetterOcr(pages, { pdfFile: lastPdfFileRef.current });
+  }, [pages, runOfflineLetterOcr, scanning]);
 
   const handleTriggerAiFallback = useCallback(async () => {
-    if (scanning) return;
-    if (lastOcrPayloadRef.current) {
-      const { mimeType, dataBase64 } = lastOcrPayloadRef.current;
-      const fallbackJpeg =
-        mimeType === 'application/pdf' && imageDataUrl.startsWith('data:image/jpeg;base64,')
-          ? imageDataUrl.slice(imageDataUrl.indexOf(',') + 1)
-          : undefined;
-      await runServerOcr(mimeType, dataBase64, fallbackJpeg);
-      return;
-    }
-    if (isPdfSource && lastOfflineSourceRef.current?.file) {
-      setScanning(true);
-      setScanProgressText('Preparing PDF for AI fallback…');
-      try {
-        const pdfBase64 = await fileToBase64(lastOfflineSourceRef.current.file);
-        const fallbackJpeg = imageDataUrl.startsWith('data:image/jpeg;base64,')
-          ? imageDataUrl.slice(imageDataUrl.indexOf(',') + 1)
-          : undefined;
-        await runServerOcr('application/pdf', pdfBase64, fallbackJpeg);
-      } catch {
-        setScanning(false);
-        setScanProgressText('');
-        setOcrNotice('Could not encode PDF for AI fallback. Enter the appointment details manually.');
-      }
-      return;
-    }
-    if (imageDataUrl.startsWith('data:image/jpeg;base64,')) {
-      await runServerOcr('image/jpeg', imageDataUrl.slice(imageDataUrl.indexOf(',') + 1));
-    }
-  }, [imageDataUrl, isPdfSource, runServerOcr, scanning]);
+    if (scanning || pages.length === 0) return;
+    await runServerOcr(pages, lastPdfFileRef.current);
+  }, [pages, runServerOcr, scanning]);
 
-  const processSelectedFile = async (file: File) => {
+  const processSelectedFiles = async (
+    fileList: FileList | File[],
+    mode: 'replace' | 'append' = 'replace'
+  ) => {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
     setCaptureError('');
-    setOcrNotice('');
+    if (mode === 'replace') {
+      setOcrNotice('');
+    }
 
-    const mime = resolveLetterMimeType(file);
-    if (mime === 'image/heic') {
-      setCaptureError(
-        'HEIC/HEIF photos aren’t supported directly. Tap "Use camera" above, or switch your phone camera format to JPG (Most Compatible).'
-      );
+    const basePages = mode === 'append' ? pagesRef.current : [];
+    const remainingCapacity = LIMITS.LETTER_STORED_PAGES_MAX - basePages.length;
+    if (remainingCapacity <= 0) {
+      setCaptureError(`A letter can store up to ${LIMITS.LETTER_STORED_PAGES_MAX} pages.`);
       return;
     }
-    if (!ALLOWED_LETTER_MIME_TYPES.has(mime)) {
-      setCaptureError('Please choose a JPG, PNG, WebP photo or a PDF letter.');
-      return;
-    }
-    const isPdf = mime === 'application/pdf';
-    if (file.size === 0) {
-      setCaptureError('That file appears empty. Please select another photo or PDF.');
-      return;
-    }
-    const maxBytes = isPdf ? MAX_LETTER_UPLOAD_BYTES : MAX_LETTER_IMAGE_UPLOAD_BYTES;
-    if (file.size > maxBytes) {
-      setCaptureError(
-        isPdf
-          ? 'PDF is larger than 8 MB. Please upload a smaller PDF.'
-          : 'Photo is larger than 20 MB. Please choose a smaller image.'
-      );
-      return;
+
+    // Validate all picked files upfront before decoding
+    for (const file of incoming) {
+      const mime = resolveLetterMimeType(file);
+      if (mime === 'image/heic') {
+        setCaptureError(
+          'HEIC/HEIF photos aren’t supported directly. Tap "Use camera" above, or switch your phone camera format to JPG (Most Compatible).'
+        );
+        return;
+      }
+      if (!ALLOWED_LETTER_MIME_TYPES.has(mime)) {
+        setCaptureError('Please choose JPG, PNG, WebP photos or PDF letters.');
+        return;
+      }
+      if (file.size === 0) {
+        setCaptureError('One of the selected files appears empty. Please choose another file.');
+        return;
+      }
+      const isPdf = mime === 'application/pdf';
+      const maxBytes = isPdf ? MAX_LETTER_UPLOAD_BYTES : MAX_LETTER_IMAGE_UPLOAD_BYTES;
+      if (file.size > maxBytes) {
+        setCaptureError(
+          isPdf
+            ? 'PDF is larger than 8 MB. Please upload a smaller PDF.'
+            : 'Photo is larger than 20 MB. Please choose a smaller image.'
+        );
+        return;
+      }
     }
 
     setPreparing(true);
+    setPreparingText('Preparing compressed letter copy...');
     try {
-      const cleanName = file.name.slice(0, LIMITS.LETTER_FILENAME_MAX) || 'appointment-letter.jpg';
-      setFileName(cleanName);
-      setIsPdfSource(isPdf);
+      const isSingleImageReplace =
+        mode === 'replace' &&
+        incoming.length === 1 &&
+        resolveLetterMimeType(incoming[0]) !== 'application/pdf' &&
+        enhancePhotos;
 
-      if (isPdf) {
-        const rendered = await renderPdfFirstPageToJpeg(file);
-        replaceSourceCanvas(null);
-        setScanCorners(undefined);
-        setImageDataUrl(rendered.imageDataUrl);
-        setPageCount(rendered.pageCount);
-        lastOcrPayloadRef.current = null;
-        lastOfflineSourceRef.current = { file, dataUrl: rendered.imageDataUrl };
-        setStage('review');
-        setPreparing(false);
-        setOcrAlreadyRun(true);
-        await runOfflineLetterOcr({ file });
-      } else {
+      if (isSingleImageReplace) {
+        const file = incoming[0];
         const maxDim = getRecommendedScanMaxDim();
         const canvas = await loadImageFileToCanvas(file, maxDim);
+        const cleanName = file.name.slice(0, LIMITS.LETTER_FILENAME_MAX) || 'appointment-letter.jpg';
+        setFileName(cleanName);
+        setReportedPageCount(1);
+        lastPdfFileRef.current = null;
+        setEnhancePageIdx(null);
         setScanCorners(undefined);
         setScanFilter('clean-colour');
-        setPageCount(1);
+        replaceSourceCanvas(canvas);
+        setOcrAlreadyRun(false);
+        setPreparing(false);
+        setStage('enhance');
+        return;
+      }
 
-        if (enhancePhotos) {
-          lastOfflineSourceRef.current = { file };
-          replaceSourceCanvas(canvas);
-          setOcrAlreadyRun(false);
-          setPreparing(false);
-          setStage('enhance');
+      const newlyBuilt: ScannedPageDraft[] = [];
+      let totalSourcePages = 0;
+      let firstNonPdfCanvas: HTMLCanvasElement | null = null;
+      let firstSinglePdfFile: File | null = null;
+      let truncatedNotice = '';
+
+      for (let fIdx = 0; fIdx < incoming.length; fIdx++) {
+        const slotsLeft = remainingCapacity - newlyBuilt.length;
+        if (slotsLeft <= 0) {
+          truncatedNotice = `Saved the first ${LIMITS.LETTER_STORED_PAGES_MAX} pages (limit reached).`;
+          break;
+        }
+
+        const file = incoming[fIdx];
+        const mime = resolveLetterMimeType(file);
+        if (mime === 'application/pdf') {
+          const rendered = await renderPdfPagesToJpegs(file, slotsLeft, (p, total) => {
+            setPreparingText(`Rendering PDF page ${p} of ${total}…`);
+          });
+          totalSourcePages += rendered.pageCount;
+          if (rendered.pageCount > slotsLeft) {
+            truncatedNotice = `This PDF has ${rendered.pageCount} pages; up to ${LIMITS.LETTER_STORED_PAGES_MAX} page images can be stored per letter.`;
+          }
+          if (mode === 'replace' && incoming.length === 1) {
+            firstSinglePdfFile = file;
+          }
+          for (const url of rendered.pageDataUrls) {
+            newlyBuilt.push({
+              id: makeSafeId('pg'),
+              imageDataUrl: url,
+              ocrBase64: url.slice(url.indexOf(',') + 1),
+              isPdfPage: true,
+              hasAppliedFilter: false,
+              filter: 'original',
+            });
+          }
         } else {
+          setPreparingText(
+            incoming.length > 1
+              ? `Compressing page ${fIdx + 1} of ${incoming.length}…`
+              : 'Preparing compressed letter copy...'
+          );
+          const canvas = await loadImageFileToCanvas(file, getRecommendedScanMaxDim());
+          let keepCanvas = false;
           try {
             const { imageDataUrl: preview, ocrBase64 } =
               await canvasToCompressedJpegWithOcrAsync(canvas);
-            lastOcrPayloadRef.current = { mimeType: 'image/jpeg', dataBase64: ocrBase64 };
-            lastOfflineSourceRef.current = { file, dataUrl: preview };
-            setImageDataUrl(preview);
-            setStage('review');
-            setPreparing(false);
-            setOcrAlreadyRun(true);
-            await runOfflineLetterOcr({ canvas, file, dataUrl: preview });
-            // Release raw pixel buffer on mobile after offline OCR finishes
-            if (isMobileConstrainedDevice()) {
-              releaseCanvas(canvas);
-              replaceSourceCanvas(null);
-            } else {
-              replaceSourceCanvas(canvas);
+            newlyBuilt.push({
+              id: makeSafeId('pg'),
+              imageDataUrl: preview,
+              ocrBase64,
+              isPdfPage: false,
+              hasAppliedFilter: false,
+              filter: 'clean-colour',
+            });
+            totalSourcePages += 1;
+            if (mode === 'replace' && fIdx === 0 && incoming.length === 1) {
+              firstNonPdfCanvas = canvas;
+              keepCanvas = true;
             }
-          } catch (encodeErr) {
-            releaseCanvas(canvas);
-            throw encodeErr;
+          } finally {
+            if (!keepCanvas) {
+              releaseCanvas(canvas);
+            }
           }
         }
       }
+
+      if (newlyBuilt.length === 0) {
+        if (firstNonPdfCanvas) releaseCanvas(firstNonPdfCanvas);
+        setPreparing(false);
+        return;
+      }
+
+      if (mode === 'replace') {
+        const cleanName =
+          incoming[0].name.slice(0, LIMITS.LETTER_FILENAME_MAX) || 'appointment-letter.jpg';
+        setFileName(cleanName);
+        setReportedPageCount(Math.max(newlyBuilt.length, totalSourcePages));
+        lastPdfFileRef.current = firstSinglePdfFile;
+        replaceSourceCanvas(
+          firstNonPdfCanvas && !isMobileConstrainedDevice() ? firstNonPdfCanvas : null
+        );
+        setPages(newlyBuilt);
+        setActivePageIdx(0);
+        setStage('review');
+        setPreparing(false);
+        setOcrAlreadyRun(true);
+        if (truncatedNotice) setOcrNotice(truncatedNotice);
+        await runOfflineLetterOcr(newlyBuilt, {
+          pdfFile: firstSinglePdfFile,
+          firstPageCanvas: firstNonPdfCanvas,
+        });
+        if (firstNonPdfCanvas && isMobileConstrainedDevice()) {
+          releaseCanvas(firstNonPdfCanvas);
+        }
+      } else {
+        const combined = [...basePages, ...newlyBuilt];
+        lastPdfFileRef.current = null;
+        setPages(combined);
+        setReportedPageCount((prev) => Math.max(prev + totalSourcePages, combined.length));
+        setActivePageIdx(basePages.length);
+        setStage('review');
+        setPreparing(false);
+        if (truncatedNotice) setOcrNotice(truncatedNotice);
+        await appendOfflineOcrForNewPages(newlyBuilt, basePages.length + 1);
+      }
     } catch (err) {
       setPreparing(false);
-      setCaptureError(err instanceof Error ? err.message : 'Could not open that file.');
+      setCaptureError(err instanceof Error ? err.message : 'Could not open selected files.');
     }
   };
 
-  const handleOpenWebcam = async () => {
+  const handleOpenWebcam = async (append = false) => {
     setCaptureError('');
+    if (append && pagesRef.current.length >= LIMITS.LETTER_STORED_PAGES_MAX) {
+      setCaptureError(`A letter can store up to ${LIMITS.LETTER_STORED_PAGES_MAX} pages.`);
+      return;
+    }
+    setCameraAppendMode(append);
+
     if (isNativePlatform()) {
       try {
         const file = await captureNativePhotoFile('hospital-letter');
         if (file) {
           void triggerHaptic('light');
-          await processSelectedFile(file);
+          await processSelectedFiles([file], append ? 'append' : 'replace');
         }
       } catch (err) {
         setCaptureError(
@@ -874,20 +1054,25 @@ export function LetterScannerModal({
   const handleSnapWebcam = async () => {
     if (!videoRef.current) return;
     setPreparing(true);
+    setPreparingText('Preparing captured page...');
     setCaptureError('');
+    const append = cameraAppendMode;
     try {
       const maxDim = getRecommendedScanMaxDim();
       const canvas = captureVideoFrameToCanvas(videoRef.current, maxDim);
       stopCamera();
-      const stamp = getTodayISO();
-      setFileName(`hospital-letter-${stamp}.jpg`);
-      setIsPdfSource(false);
-      setScanCorners(undefined);
-      setScanFilter('clean-colour');
-      setPageCount(1);
 
-      if (enhancePhotos) {
-        lastOfflineSourceRef.current = null;
+      if (!append) {
+        const stamp = getTodayISO();
+        setFileName(`hospital-letter-${stamp}.jpg`);
+        setReportedPageCount(1);
+        lastPdfFileRef.current = null;
+      }
+
+      if (enhancePhotos && !append) {
+        setEnhancePageIdx(null);
+        setScanCorners(undefined);
+        setScanFilter('clean-colour');
         replaceSourceCanvas(canvas);
         setOcrAlreadyRun(false);
         setPreparing(false);
@@ -896,18 +1081,39 @@ export function LetterScannerModal({
         try {
           const { imageDataUrl: preview, ocrBase64 } =
             await canvasToCompressedJpegWithOcrAsync(canvas);
-          lastOcrPayloadRef.current = { mimeType: 'image/jpeg', dataBase64: ocrBase64 };
-          lastOfflineSourceRef.current = { dataUrl: preview };
-          setImageDataUrl(preview);
-          setStage('review');
-          setPreparing(false);
-          setOcrAlreadyRun(true);
-          await runOfflineLetterOcr({ canvas, dataUrl: preview });
-          if (isMobileConstrainedDevice()) {
+          const draftPage: ScannedPageDraft = {
+            id: makeSafeId('pg'),
+            imageDataUrl: preview,
+            ocrBase64,
+            isPdfPage: false,
+            hasAppliedFilter: false,
+            filter: 'clean-colour',
+          };
+
+          if (append) {
             releaseCanvas(canvas);
-            replaceSourceCanvas(null);
+            const prevPages = pagesRef.current;
+            const nextPages = [...prevPages, draftPage].slice(0, LIMITS.LETTER_STORED_PAGES_MAX);
+            setPages(nextPages);
+            setReportedPageCount((prev) => Math.max(prev + 1, nextPages.length));
+            setActivePageIdx(nextPages.length - 1);
+            setStage('review');
+            setPreparing(false);
+            await appendOfflineOcrForNewPages([draftPage], prevPages.length + 1);
           } else {
-            replaceSourceCanvas(canvas);
+            const nextPages = [draftPage];
+            setPages(nextPages);
+            setActivePageIdx(0);
+            setStage('review');
+            setPreparing(false);
+            setOcrAlreadyRun(true);
+            await runOfflineLetterOcr(nextPages, { firstPageCanvas: canvas });
+            if (isMobileConstrainedDevice()) {
+              releaseCanvas(canvas);
+              replaceSourceCanvas(null);
+            } else {
+              replaceSourceCanvas(canvas);
+            }
           }
         } catch (encodeErr) {
           releaseCanvas(canvas);
@@ -923,35 +1129,47 @@ export function LetterScannerModal({
   const handleSkipEnhance = async () => {
     const active = sourceCanvasRef.current;
     if (!isUsableCanvas(active)) {
-      setStage(imageDataUrl ? 'review' : 'capture');
+      setStage(pagesRef.current.length > 0 ? 'review' : 'capture');
       return;
     }
     setPreparing(true);
+    setPreparingText('Compressing page...');
     try {
       const { imageDataUrl: preview, ocrBase64 } =
         await canvasToCompressedJpegWithOcrAsync(active);
-      lastOcrPayloadRef.current = { mimeType: 'image/jpeg', dataBase64: ocrBase64 };
-      lastOfflineSourceRef.current = {
-        file: lastOfflineSourceRef.current?.file,
-        dataUrl: preview,
+      const idxToUpdate = enhancePageIdx;
+      const existing = idxToUpdate !== null ? pagesRef.current[idxToUpdate] : undefined;
+      const updatedDraft: ScannedPageDraft = {
+        id: existing?.id || makeSafeId('pg'),
+        imageDataUrl: preview,
+        ocrBase64,
+        isPdfPage: false,
+        hasAppliedFilter: existing?.hasAppliedFilter ?? false,
+        filter: existing?.filter ?? 'clean-colour',
       };
-      setImageDataUrl(preview);
+
+      const nextPages =
+        idxToUpdate !== null && idxToUpdate >= 0 && idxToUpdate < pagesRef.current.length
+          ? pagesRef.current.map((p, i) => (i === idxToUpdate ? updatedDraft : p))
+          : [updatedDraft];
+
+      setPages(nextPages);
+      setActivePageIdx(idxToUpdate !== null ? idxToUpdate : 0);
+      setEnhancePageIdx(null);
       setStage('review');
       setPreparing(false);
       if (!ocrSucceeded) {
         setOcrAlreadyRun(true);
-        await runOfflineLetterOcr({
-          canvas: active,
-          file: lastOfflineSourceRef.current?.file,
-          dataUrl: preview,
+        await runOfflineLetterOcr(nextPages, {
+          firstPageCanvas: nextPages.length === 1 ? active : null,
         });
       }
-      if (isMobileConstrainedDevice()) {
+      if (isMobileConstrainedDevice() || nextPages.length > 1) {
         replaceSourceCanvas(null);
       }
     } catch (err) {
       setCaptureError(err instanceof Error ? err.message : 'Could not prepare that photo.');
-      setStage('capture');
+      setStage(pagesRef.current.length > 0 ? 'review' : 'capture');
       setPreparing(false);
     }
   };
@@ -963,38 +1181,58 @@ export function LetterScannerModal({
     filter: ScanFilterMode;
     rescan: boolean;
   }) => {
+    const idxToUpdate = enhancePageIdx;
+    const existing = idxToUpdate !== null ? pagesRef.current[idxToUpdate] : undefined;
+    const updatedDraft: ScannedPageDraft = {
+      id: existing?.id || makeSafeId('pg'),
+      imageDataUrl: result.imageDataUrl,
+      ocrBase64: result.ocrBase64,
+      isPdfPage: false,
+      hasAppliedFilter: Boolean(existing?.hasAppliedFilter || result.filter !== 'original'),
+      corners: result.corners,
+      filter: result.filter,
+    };
+
+    const nextPages =
+      idxToUpdate !== null && idxToUpdate >= 0 && idxToUpdate < pagesRef.current.length
+        ? pagesRef.current.map((p, i) => (i === idxToUpdate ? updatedDraft : p))
+        : [updatedDraft];
+
+    setPages(nextPages);
+    setActivePageIdx(idxToUpdate !== null ? idxToUpdate : 0);
+    setEnhancePageIdx(null);
     setScanCorners(result.corners);
     setScanFilter(result.filter);
-    setHasAppliedFilter((prev) => prev || result.filter !== 'original');
-    setImageDataUrl(result.imageDataUrl);
-    lastOcrPayloadRef.current = { mimeType: 'image/jpeg', dataBase64: result.ocrBase64 };
-    lastOfflineSourceRef.current = { dataUrl: result.imageDataUrl };
-    if (isMobileConstrainedDevice()) {
+    if (isMobileConstrainedDevice() || nextPages.length > 1) {
       replaceSourceCanvas(null);
     }
     setStage('review');
     if (result.rescan || !ocrSucceeded) {
       setOcrAlreadyRun(true);
-      await runOfflineLetterOcr({ dataUrl: result.imageDataUrl });
+      await runOfflineLetterOcr(nextPages, { pdfFile: lastPdfFileRef.current });
     }
   };
 
   const handleReopenEnhance = async () => {
-    if (isUsableCanvas(sourceCanvasRef.current)) {
+    const current = pagesRef.current[activePageIdx];
+    if (!current || current.isPdfPage) return;
+    setEnhancePageIdx(activePageIdx);
+
+    if (pagesRef.current.length === 1 && isUsableCanvas(sourceCanvasRef.current)) {
+      setScanCorners(current.corners);
+      setScanFilter(current.filter);
       setStage('enhance');
       return;
     }
-    if (!imageDataUrl || isPdfSource) return;
+
     setReopeningEnhance(true);
     setCaptureError('');
     try {
-      const canvas = await loadDataUrlToCanvas(imageDataUrl, getRecommendedScanMaxDim());
+      const canvas = await loadDataUrlToCanvas(current.imageDataUrl, getRecommendedScanMaxDim());
       replaceSourceCanvas(canvas);
       setScanCorners(undefined);
-      // Avoid double-bleaching when reloading an already-enhanced compressed preview on mobile
-      if (hasAppliedFilter) {
-        setScanFilter('original');
-      }
+      // Avoid double-bleaching when reloading an already-enhanced compressed preview
+      setScanFilter(current.hasAppliedFilter ? 'original' : current.filter);
       setStage('enhance');
     } catch (err) {
       setCaptureError(
@@ -1003,6 +1241,24 @@ export function LetterScannerModal({
     } finally {
       setReopeningEnhance(false);
     }
+  };
+
+  const handleRemoveDraftPage = (idxToRemove: number) => {
+    if (pages.length <= 1) return;
+    const next = pages.filter((_, idx) => idx !== idxToRemove);
+    setPages(next);
+    setReportedPageCount((prev) => Math.max(next.length, prev - 1));
+    setActivePageIdx((prev) => Math.min(prev, next.length - 1));
+  };
+
+  const handleMoveDraftPage = (idx: number, direction: -1 | 1) => {
+    const target = idx + direction;
+    if (target < 0 || target >= pages.length) return;
+    const next = [...pages];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    setPages(next);
+    setActivePageIdx(target);
   };
 
   const handleAddCheckItem = () => {
@@ -1015,7 +1271,7 @@ export function LetterScannerModal({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setCaptureError('');
-    if (!imageDataUrl) {
+    if (pages.length === 0 || !pages[0]?.imageDataUrl) {
       setCaptureError('Please scan or upload a letter first.');
       return;
     }
@@ -1046,8 +1302,9 @@ export function LetterScannerModal({
     const letterDraft = {
       title: cleanTitle,
       fileName,
-      pageCount,
-      imageDataUrl,
+      pageCount: Math.max(pages.length, reportedPageCount),
+      imageDataUrl: pages[0].imageDataUrl,
+      extraPages: pages.slice(1).map((p) => p.imageDataUrl),
       patientName: effectivePatientName.slice(0, LIMITS.LETTER_PATIENT_MAX),
       hospital: hospital.trim(),
       department: department.trim(),
@@ -1057,6 +1314,7 @@ export function LetterScannerModal({
       referenceNumber: referenceNumber.trim(),
       contactPhone: contactPhone.trim(),
       extractedSummary: extractedSummary.trim(),
+      searchableText: searchableText.trim(),
     };
 
     setSaving(true);
@@ -1102,7 +1360,10 @@ export function LetterScannerModal({
 
   if (!open) return null;
 
-  const sizeKB = imageDataUrl ? estimateDataUrlKB(imageDataUrl) : 0;
+  const activePage = pages[activePageIdx] || pages[0] || null;
+  const activeSizeKB = activePage ? estimateDataUrlKB(activePage.imageDataUrl) : 0;
+  const totalSizeKB = pages.reduce((acc, p) => acc + estimateDataUrlKB(p.imageDataUrl), 0);
+  const canAppendMore = pages.length < LIMITS.LETTER_STORED_PAGES_MAX;
 
   return (
     <div
@@ -1146,7 +1407,7 @@ export function LetterScannerModal({
             </h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {stage === 'review' && !isPdfSource && (sourceCanvas || imageDataUrl) && (
+            {stage === 'review' && activePage && !activePage.isPdfPage && (
               <button
                 type="button"
                 disabled={reopeningEnhance || scanning}
@@ -1200,6 +1461,23 @@ export function LetterScannerModal({
               onClose();
             }}
           >
+          {/* Direct phone rear camera fallback input (mounted across all stages) */}
+          <input
+            ref={mobileCameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void processSelectedFiles(
+                  e.target.files,
+                  cameraAppendMode ? 'append' : 'replace'
+                );
+              }
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
           {stage === 'capture' && (
             <div className="p-6 sm:p-10 max-w-2xl mx-auto space-y-6">
               {!attachToEvent && (
@@ -1269,8 +1547,9 @@ export function LetterScannerModal({
                 onDrop={(e) => {
                   e.preventDefault();
                   setIsDragging(false);
-                  const f = e.dataTransfer.files?.[0];
-                  if (f) void processSelectedFile(f);
+                  if (e.dataTransfer.files?.length) {
+                    void processSelectedFiles(e.dataTransfer.files, 'replace');
+                  }
                 }}
                 className={`border-2 border-dashed rounded-2xl p-8 sm:p-10 text-center space-y-5 transition-colors ${
                   isDragging
@@ -1281,7 +1560,7 @@ export function LetterScannerModal({
                 {preparing ? (
                   <div className="py-6 flex flex-col items-center gap-3 text-stone-600 dark:text-stone-300">
                     <Loader2 className="w-7 h-7 animate-spin text-brand-700 dark:text-brand-400" />
-                    <p className="text-sm font-medium">Preparing compressed letter copy...</p>
+                    <p className="text-sm font-medium">{preparingText}</p>
                   </div>
                 ) : (
                   <>
@@ -1291,36 +1570,24 @@ export function LetterScannerModal({
 
                     <div className="space-y-1">
                       <p className="text-sm font-medium text-stone-900 dark:text-stone-100">
-                        Drop a JPG, PNG, WebP photo or PDF here
+                        Drop JPG, PNG, WebP photos or a PDF here (up to {LIMITS.LETTER_STORED_PAGES_MAX} pages)
                       </p>
                       <p className="text-xs text-stone-500 dark:text-stone-400">
-                        Photos up to 20 MB · PDFs up to 8 MB · Processed in memory and never saved to server disk
+                        Select multiple page photos at once or add extra pages after · Processed in memory
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                      {/* Direct phone rear camera fallback input */}
-                      <input
-                        ref={mobileCameraInputRef}
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void processSelectedFile(f);
-                          e.target.value = '';
-                        }}
-                        className="hidden"
-                      />
-
-                      {/* File picker */}
+                      {/* Multi-select file picker */}
                       <input
                         ref={fileInputRef}
                         type="file"
+                        multiple
                         accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
                         onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void processSelectedFile(f);
+                          if (e.target.files?.length) {
+                            void processSelectedFiles(e.target.files, 'replace');
+                          }
                           e.target.value = '';
                         }}
                         className="hidden"
@@ -1329,7 +1596,7 @@ export function LetterScannerModal({
                       {/* In-app resolution-capped camera (primary on mobile to prevent OS tab reloads) */}
                       <button
                         type="button"
-                        onClick={handleOpenWebcam}
+                        onClick={() => void handleOpenWebcam(false)}
                         className="sm:order-2 inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-medium text-white bg-brand-700 hover:bg-brand-800 dark:bg-brand-600 dark:hover:bg-brand-500 sm:text-stone-800 sm:dark:text-stone-100 sm:bg-white sm:dark:bg-[#1C2A45] sm:border sm:border-[#DAD1BA] sm:dark:border-[#33486E] sm:hover:bg-[#F4EFE0] sm:dark:hover:bg-[#223250] rounded-xl transition-colors"
                       >
                         <Camera className="w-4 h-4 sm:hidden" />
@@ -1343,14 +1610,17 @@ export function LetterScannerModal({
                         className="sm:order-1 inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] sm:text-white sm:bg-brand-700 sm:hover:bg-brand-800 sm:dark:bg-brand-600 sm:dark:hover:bg-brand-500 sm:border-transparent rounded-xl transition-colors"
                       >
                         <Upload className="w-4 h-4" />
-                        Choose photo or PDF
+                        Choose photos or PDF
                       </button>
 
                       {/* Native device camera app fallback on mobile web */}
                       {!isNativePlatform() && (
                         <button
                           type="button"
-                          onClick={() => mobileCameraInputRef.current?.click()}
+                          onClick={() => {
+                            setCameraAppendMode(false);
+                            mobileCameraInputRef.current?.click();
+                          }}
                           className="sm:hidden inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white underline underline-offset-2"
                         >
                           Or open device camera app
@@ -1371,7 +1641,7 @@ export function LetterScannerModal({
                         onChange={(e) => setEnhancePhotos(e.target.checked)}
                         className="w-4 h-4 rounded accent-brand-700"
                       />
-                      <span>Straighten &amp; enhance photo look before reading</span>
+                      <span>Straighten &amp; enhance single-photo scans before reading</span>
                     </label>
                   </>
                 )}
@@ -1379,12 +1649,12 @@ export function LetterScannerModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-stone-600 dark:text-stone-400">
                 <div className="bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] rounded-xl p-3.5">
-                  <p className="font-medium text-stone-900 dark:text-stone-100 mb-0.5">Clear lighting</p>
-                  Hold the letter flat in good light so UK dates and times stay sharp.
+                  <p className="font-medium text-stone-900 dark:text-stone-100 mb-0.5">Multi-page ready</p>
+                  Upload multiple photos, add pages with the camera, or scan multi-page PDFs (up to {LIMITS.LETTER_STORED_PAGES_MAX} pages).
                 </div>
                 <div className="bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] rounded-xl p-3.5">
-                  <p className="font-medium text-stone-900 dark:text-stone-100 mb-0.5">Multi-page PDFs</p>
-                  We read every page of a PDF and store a crisp preview of page 1.
+                  <p className="font-medium text-stone-900 dark:text-stone-100 mb-0.5">Word-searchable</p>
+                  All pages are read so you can search words and clinic details in your archive.
                 </div>
                 <div className="bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] rounded-xl p-3.5">
                   <p className="font-medium text-stone-900 dark:text-stone-100 mb-0.5">Private to household</p>
@@ -1469,7 +1739,7 @@ export function LetterScannerModal({
                     type="button"
                     onClick={() => {
                       stopCamera();
-                      setStage('capture');
+                      setStage(cameraAppendMode && pages.length > 0 ? 'review' : 'capture');
                     }}
                     className="px-4 py-2.5 min-h-[44px] text-sm font-medium text-stone-100 border border-white/20 rounded-xl hover:bg-white/10 transition-colors whitespace-nowrap"
                   >
@@ -1482,7 +1752,11 @@ export function LetterScannerModal({
                     className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[46px] text-sm font-semibold text-brand-950 bg-gold-400 hover:bg-gold-300 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shadow-md"
                   >
                     <Camera className="w-4 h-4 shrink-0" />
-                    {preparing ? 'Capturing...' : 'Capture letter'}
+                    {preparing
+                      ? 'Capturing...'
+                      : cameraAppendMode
+                        ? `Capture page ${pages.length + 1}`
+                        : 'Capture letter'}
                   </button>
                 </div>
               </div>
@@ -1504,10 +1778,11 @@ export function LetterScannerModal({
                 setScanCorners(undefined);
               }}
               onBack={() => {
-                if (ocrAlreadyRun && imageDataUrl) {
-                  if (isMobileConstrainedDevice()) {
+                if ((ocrAlreadyRun || enhancePageIdx !== null) && pages.length > 0) {
+                  if (isMobileConstrainedDevice() || pages.length > 1) {
                     replaceSourceCanvas(null);
                   }
+                  setEnhancePageIdx(null);
                   setStage('review');
                 } else {
                   setStage('capture');
@@ -1524,32 +1799,183 @@ export function LetterScannerModal({
               onSubmit={handleSave}
               className="grid grid-cols-1 lg:grid-cols-12"
             >
-              {/* Left: Zoomable compressed scan preview */}
+              {/* Left: Multi-page Zoomable compressed scan preview & Add page controls */}
               <div className="lg:col-span-5 bg-[#F4EFE0] dark:bg-[#0D1422] border-b lg:border-b-0 lg:border-r border-[#ECE6D6] dark:border-[#223250] p-4 sm:p-5 flex flex-col gap-3">
+                <input
+                  ref={appendFileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void processSelectedFiles(e.target.files, 'append');
+                    }
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+
                 <div className="flex items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-400 tabular-nums">
                   <span className="truncate">
-                    {fileName} · {sizeKB} KB
-                    {pageCount > 1 ? ` · Page 1 of ${pageCount}` : ''}
+                    {fileName} · {activeSizeKB} KB
+                    {pages.length > 1
+                      ? ` · Page ${activePageIdx + 1} of ${pages.length}`
+                      : reportedPageCount > 1
+                        ? ` · Page 1 of ${reportedPageCount}`
+                        : ''}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setZoomed((z) => !z)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg hover:bg-[#FDFBF5] dark:hover:bg-[#223250] shrink-0"
-                  >
-                    {zoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
-                    {zoomed ? 'Fit' : 'Zoom'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {pages.length > 1 && (
+                      <div className="inline-flex items-center bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg">
+                        <button
+                          type="button"
+                          disabled={activePageIdx <= 0}
+                          onClick={() => setActivePageIdx((i) => Math.max(0, i - 1))}
+                          aria-label="Previous page"
+                          className="p-1 text-stone-700 dark:text-stone-200 disabled:opacity-35"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-1.5 text-[11px] font-semibold">
+                          {activePageIdx + 1}/{pages.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={activePageIdx >= pages.length - 1}
+                          onClick={() => setActivePageIdx((i) => Math.min(pages.length - 1, i + 1))}
+                          aria-label="Next page"
+                          className="p-1 text-stone-700 dark:text-stone-200 disabled:opacity-35"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setZoomed((z) => !z)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] rounded-lg hover:bg-[#FDFBF5] dark:hover:bg-[#223250] shrink-0"
+                    >
+                      {zoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+                      {zoomed ? 'Fit' : 'Zoom'}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex-1 min-h-[260px] max-h-[58dvh] overflow-auto rounded-xl border border-[#DAD1BA] dark:border-[#283A5C] bg-white">
-                  {imageDataUrl && (
+                <div className="flex-1 min-h-[240px] max-h-[52dvh] overflow-auto rounded-xl border border-[#DAD1BA] dark:border-[#283A5C] bg-white">
+                  {activePage?.imageDataUrl && (
                     <img
-                      src={imageDataUrl}
-                      alt="Scanned hospital appointment letter preview"
+                      src={activePage.imageDataUrl}
+                      alt={`Scanned letter page ${activePageIdx + 1}`}
                       className={zoomed ? 'w-[175%] max-w-none block' : 'w-full h-auto block'}
                     />
                   )}
                 </div>
+
+                {/* Page thumbnail strip + Add extra pages bar */}
+                <div className="space-y-2">
+                  {pages.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {pages.map((pg, idx) => {
+                        const isSelected = idx === activePageIdx;
+                        return (
+                          <div key={pg.id} className="relative shrink-0 group">
+                            <button
+                              type="button"
+                              onClick={() => setActivePageIdx(idx)}
+                              className={`w-12 h-16 rounded-lg overflow-hidden border-2 transition-colors bg-white block ${
+                                isSelected
+                                  ? 'border-brand-700 dark:border-gold-400 ring-2 ring-brand-700/20 dark:ring-gold-400/25'
+                                  : 'border-[#DAD1BA] dark:border-[#33486E] opacity-80 hover:opacity-100'
+                              }`}
+                              title={`Page ${idx + 1}`}
+                            >
+                              <img
+                                src={pg.imageDataUrl}
+                                alt={`Page ${idx + 1}`}
+                                className="w-full h-full object-cover object-top"
+                              />
+                              <span className="absolute bottom-0 inset-x-0 bg-stone-950/70 text-[10px] font-semibold text-white text-center leading-tight py-0.5 tabular-nums">
+                                {idx + 1}
+                              </span>
+                            </button>
+                            {pages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDraftPage(idx)}
+                                title={`Remove page ${idx + 1}`}
+                                aria-label={`Remove page ${idx + 1}`}
+                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-xs opacity-90 hover:opacity-100"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!canAppendMore || preparing || scanning}
+                        onClick={() => appendFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#FDFBF5] dark:hover:bg-[#223250] disabled:opacity-45 rounded-lg transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add page (file)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canAppendMore || preparing || scanning}
+                        onClick={() => void handleOpenWebcam(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#FDFBF5] dark:hover:bg-[#223250] disabled:opacity-45 rounded-lg transition-colors"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        Add page (camera)
+                      </button>
+                    </div>
+
+                    {pages.length > 1 && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={activePageIdx === 0}
+                          onClick={() => handleMoveDraftPage(activePageIdx, -1)}
+                          title="Move page earlier"
+                          className="px-2 py-1 text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] disabled:opacity-35 rounded-lg"
+                        >
+                          ← Move
+                        </button>
+                        <button
+                          type="button"
+                          disabled={activePageIdx >= pages.length - 1}
+                          onClick={() => handleMoveDraftPage(activePageIdx, 1)}
+                          title="Move page later"
+                          className="px-2 py-1 text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] disabled:opacity-35 rounded-lg"
+                        >
+                          Move →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftPage(activePageIdx)}
+                          title="Remove current page"
+                          className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {preparing && (
+                  <div className="flex items-center gap-2.5 text-xs text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C2A45] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl px-3.5 py-2.5">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0 text-brand-700 dark:text-gold-400" />
+                    <span>{preparingText}</span>
+                  </div>
+                )}
 
                 {scanning && (
                   <div className="flex items-center gap-2.5 text-xs text-brand-900 dark:text-brand-200 bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 rounded-xl px-3.5 py-2.5">
@@ -1567,7 +1993,7 @@ export function LetterScannerModal({
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>{ocrNotice}</span>
                     </div>
-                    {imageDataUrl && (
+                    {pages.length > 0 && (
                       <div className="pl-6 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -1589,7 +2015,7 @@ export function LetterScannerModal({
                   </div>
                 )}
 
-                {!scanning && imageDataUrl && (
+                {!scanning && pages.length > 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
                     <span>
                       {scanMethodLabel === 'ai'
@@ -1598,15 +2024,24 @@ export function LetterScannerModal({
                           ? 'Extracted from PDF text offline (0 quota)'
                           : 'Read offline in browser (0 AI quota)'}
                     </span>
-                    {scanMethodLabel !== 'ai' && (
+                    <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => void handleTriggerAiFallback()}
-                        className="font-semibold text-brand-700 dark:text-gold-400 hover:underline"
+                        onClick={handleRetryOcr}
+                        className="font-medium text-stone-700 dark:text-stone-300 hover:underline"
                       >
-                        Scan with AI fallback
+                        Re-read all
                       </button>
-                    )}
+                      {scanMethodLabel !== 'ai' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTriggerAiFallback()}
+                          className="font-semibold text-brand-700 dark:text-gold-400 hover:underline"
+                        >
+                          Scan with AI fallback
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1679,8 +2114,8 @@ export function LetterScannerModal({
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder={
                         addToCalendar
-                          ? 'e.g. Paediatric Eye Clinic Follow-Up'
-                          : 'e.g. Paediatrics Clinic Outcome Letter'
+                          ? 'Appointment title'
+                          : 'Letter title'
                       }
                       className="w-full px-3.5 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
@@ -1746,7 +2181,7 @@ export function LetterScannerModal({
                         maxLength={LIMITS.LETTER_PATIENT_MAX}
                         value={patientName}
                         onChange={(e) => setPatientName(e.target.value)}
-                        placeholder="e.g. Lacie"
+                        placeholder="Patient name"
                         className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
                     </div>
@@ -1794,7 +2229,7 @@ export function LetterScannerModal({
                         maxLength={LIMITS.LETTER_PATIENT_MAX}
                         value={patientName}
                         onChange={(e) => setPatientName(e.target.value)}
-                        placeholder="e.g. Lacie"
+                        placeholder="Patient name"
                         className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                       />
                     </div>
@@ -1858,7 +2293,7 @@ export function LetterScannerModal({
                       maxLength={LIMITS.LETTER_HOSPITAL_MAX}
                       value={hospital}
                       onChange={(e) => setHospital(e.target.value)}
-                      placeholder="e.g. St Thomas' Hospital"
+                      placeholder="Hospital or clinic name"
                       className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -1872,7 +2307,7 @@ export function LetterScannerModal({
                       maxLength={LIMITS.LETTER_DEPARTMENT_MAX}
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="e.g. Outpatient Ophthalmology"
+                      placeholder="Department or ward"
                       className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -1886,7 +2321,7 @@ export function LetterScannerModal({
                       maxLength={LIMITS.LETTER_REFERENCE_MAX}
                       value={referenceNumber}
                       onChange={(e) => setReferenceNumber(e.target.value)}
-                      placeholder="e.g. NHS / UBRN / clinic ref"
+                      placeholder="NHS, UBRN, or clinic reference"
                       className="w-full px-3 py-2 text-sm tabular-nums bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -1900,7 +2335,7 @@ export function LetterScannerModal({
                       maxLength={LIMITS.LETTER_PHONE_MAX}
                       value={contactPhone}
                       onChange={(e) => setContactPhone(e.target.value)}
-                      placeholder="e.g. 020 7188 7188"
+                      placeholder="Clinic telephone number"
                       className="w-full px-3 py-2 text-sm tabular-nums bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -1933,7 +2368,7 @@ export function LetterScannerModal({
                           maxLength={LIMITS.EVENT_CLINICIAN_MAX}
                           value={clinician}
                           onChange={(e) => setClinician(e.target.value)}
-                          placeholder="e.g. Dr Patel"
+                          placeholder="Doctor or clinician name"
                           className="w-full px-3 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100"
                         />
                       </div>
@@ -2014,7 +2449,9 @@ export function LetterScannerModal({
         {stage === 'review' && (
           <div className="px-5 sm:px-6 py-3.5 border-t border-[#ECE6D6] dark:border-[#223250] bg-[#FDFBF5] dark:bg-[#111A2B] flex items-center justify-between gap-3 shrink-0">
             <span className="text-xs text-stone-500 dark:text-stone-400 hidden sm:inline tabular-nums">
-              Compressed copy ({sizeKB} KB) syncs privately with your household
+              {pages.length > 1
+                ? `${pages.length} compressed pages (${totalSizeKB} KB total) sync privately with your household`
+                : `Compressed copy (${totalSizeKB} KB) syncs privately with your household`}
             </span>
             <div className="flex items-center gap-2.5 ml-auto">
               <button

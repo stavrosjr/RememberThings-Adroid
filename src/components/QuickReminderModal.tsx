@@ -289,7 +289,7 @@ export function QuickReminderModal({
               maxLength={LIMITS.REMINDER_TITLE_MAX}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. PE kit, swimming bag, car MOT, flea treatment"
+              placeholder="Reminder title"
               className="w-full px-3.5 py-2 text-sm bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
             />
           </div>
@@ -484,7 +484,7 @@ export function QuickReminderModal({
               maxLength={LIMITS.REMINDER_NOTES_MAX}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Extra details, e.g. trainers in blue bag, policy number..."
+              placeholder="Optional notes or details"
               aria-label="Reminder notes"
               className="w-full px-3 py-2 text-sm bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 resize-none"
             />

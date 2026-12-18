@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Check,
@@ -59,11 +59,22 @@ interface WorkViewProps {
   onAddEvent: (opts?: { date?: string; category?: EventCategory }) => void;
   onEditEvent: (event: FamilyEvent) => void;
   onImportWorkRota: (profileId?: string) => void;
+  focusRequest?: {
+    dateISO?: string;
+    memberId?: string;
+    eventId?: string;
+    nonce: number;
+  } | null;
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export function WorkView({ onAddEvent, onEditEvent, onImportWorkRota }: WorkViewProps) {
+export function WorkView({
+  onAddEvent,
+  onEditEvent,
+  onImportWorkRota,
+  focusRequest,
+}: WorkViewProps) {
   const {
     profiles,
     events,
@@ -91,6 +102,84 @@ export function WorkView({ onAddEvent, onEditEvent, onImportWorkRota }: WorkView
   const [showDaysOff, setShowDaysOff] = useState(true);
   const [weekStartISO, setWeekStartISO] = useState(() => getMondayOfWeekISO(todayISO));
   const [weekListOpen, setWeekListOpen] = useState(false);
+  const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
+
+  const clearHighlight = useCallback(() => {
+    if (highlightTimeoutRef.current !== null) {
+      window.clearTimeout(highlightTimeoutRef.current);
+      highlightTimeoutRef.current = null;
+    }
+    setHighlightedEventId(null);
+  }, []);
+
+  useEffect(() => {
+    const handleInteraction = () => {
+      clearHighlight();
+    };
+    window.addEventListener('pointerdown', handleInteraction, { passive: true });
+    window.addEventListener('keydown', handleInteraction, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleInteraction);
+      window.removeEventListener('keydown', handleInteraction);
+    };
+  }, [clearHighlight]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+
+    if (focusRequest.memberId) {
+      const hasMember = profiles.some((p) => p.id === focusRequest.memberId);
+      setPersonFilter(hasMember ? focusRequest.memberId : 'all');
+    } else {
+      setPersonFilter('all');
+    }
+
+    if (focusRequest.dateISO) {
+      try {
+        const dt = parseISODate(focusRequest.dateISO);
+        if (!Number.isNaN(dt.getTime())) {
+          setSelectedDay(focusRequest.dateISO);
+          setViewYear(dt.getFullYear());
+          setViewMonth(dt.getMonth());
+          setWeekStartISO(getMondayOfWeekISO(focusRequest.dateISO));
+        }
+      } catch {
+        // Safe fallback if dateISO is malformed
+      }
+    }
+
+    if (focusRequest.eventId) {
+      const targetEv = events.find((e) => e.id === focusRequest.eventId);
+      if (targetEv && isWorkRotaDayOff(targetEv)) {
+        setShowDaysOff(true);
+      }
+      setHighlightedEventId(focusRequest.eventId);
+      if (highlightTimeoutRef.current !== null) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedEventId(null);
+        highlightTimeoutRef.current = null;
+      }, 4500);
+
+      const targetId = focusRequest.eventId;
+      window.setTimeout(() => {
+        const el = document.getElementById(`work-shift-${targetId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 80);
+    }
+  }, [focusRequest, profiles, events]);
 
   useEffect(() => {
     const prev = prevTodayRef.current;
@@ -998,11 +1087,17 @@ export function WorkView({ onAddEvent, onEditEvent, onImportWorkRota }: WorkView
                       ? getCustomShiftBadgeStyle(customHex, theme === 'dark')
                       : undefined;
                   const mins = calculateWorkEventDurationMinutes(ev, getDefaultsForEvent(ev));
+                  const isHighlighted = highlightedEventId === ev.id;
 
                   return (
                     <div
+                      id={`work-shift-${ev.id}`}
                       key={ev.id}
-                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#FAF6EA]/70 dark:hover:bg-[#1C2A45]/70 transition-colors"
+                      className={`px-4 py-3 flex items-center justify-between gap-3 transition-all duration-300 ${
+                        isHighlighted
+                          ? 'bg-amber-100/90 dark:bg-amber-950/60 ring-2 ring-inset ring-amber-500 shadow-md'
+                          : 'hover:bg-[#FAF6EA]/70 dark:hover:bg-[#1C2A45]/70'
+                      }`}
                     >
                       <button
                         type="button"
@@ -1363,7 +1458,7 @@ export function WorkView({ onAddEvent, onEditEvent, onImportWorkRota }: WorkView
                   type="text"
                   value={bulkSearch}
                   onChange={(e) => setBulkSearch(e.target.value)}
-                  placeholder="e.g. LD, Night, DO..."
+                  placeholder="Filter by shift code or title"
                   className="w-full px-3 py-2 text-xs bg-[#FFFDF8] dark:bg-[#111A2B] border border-[#DAD1BA] dark:border-[#33486E] rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400"
                 />
               </label>

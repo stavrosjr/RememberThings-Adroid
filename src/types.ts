@@ -60,6 +60,90 @@ export interface ChecklistItem {
   done: boolean;
 }
 
+export type BridgendServiceStream = 'recycling' | 'refuse' | 'food' | 'garden' | 'other';
+
+export interface BridgendServiceRecord {
+  serviceId: string;
+  name: string;
+  stream: BridgendServiceStream;
+  schedule: string;
+  lastServiceDate: string; // YYYY-MM-DD or ''
+  nextServiceDate: string; // YYYY-MM-DD or ''
+}
+
+export interface BridgendCandidateProperty {
+  propertyId: string;
+  address: string;
+}
+
+export type BridgendLookupStatus =
+  | 'ok'
+  | 'ambiguous'
+  | 'not_found'
+  | 'blocked'
+  | 'changed'
+  | 'error'
+  | 'offline_cached';
+
+export interface BridgendLookupResult {
+  ok: boolean;
+  status: BridgendLookupStatus;
+  diagnosticCode: string;
+  message: string;
+  httpStatus?: number;
+  portalUrl: string;
+  propertyId: string;
+  address: string;
+  postcode: string;
+  house: string;
+  fetchedAt: string;
+  cached: boolean;
+  services: BridgendServiceRecord[];
+  candidates: BridgendCandidateProperty[];
+}
+
+export type BinCollectionKind = 'all_bins' | 'recycling';
+
+export interface BinCollectionOccurrence {
+  date: string; // YYYY-MM-DD
+  kind: BinCollectionKind;
+  title: string;
+  streams: BridgendServiceStream[];
+  isPortalConfirmed: boolean;
+  note: string;
+}
+
+export interface HouseholdBinSettings {
+  provider: 'bridgend';
+  propertyId: string;
+  postcode: string;
+  house: string;
+  address: string;
+  autoSync: boolean;
+  lastSyncedAt: string;
+  lastStatus: string;
+  lastDiagnosticCode: string;
+  lastError: string;
+}
+
+export interface BinScheduleCacheDoc {
+  id: string;
+  householdId: string;
+  provider: 'bridgend';
+  propertyId: string;
+  postcode: string;
+  house: string;
+  address: string;
+  portalUrl: string;
+  fetchedAt: string;
+  lastStatus: string;
+  lastDiagnosticCode: string;
+  lastError: string;
+  services: BridgendServiceRecord[];
+  occurrences: BinCollectionOccurrence[];
+  updatedBy: string;
+}
+
 export interface Household {
   id: string;
   name: string;
@@ -68,6 +152,7 @@ export interface Household {
   bankHolidayRegion: BankHolidayRegion;
   councilName: string;
   councilPostcode: string;
+  binSettings?: HouseholdBinSettings;
 }
 
 export interface HouseholdAccessMember {
@@ -144,6 +229,17 @@ export interface AppointmentLetter {
   referenceNumber: string;
   contactPhone: string;
   extractedSummary: string;
+  searchableText?: string;
+  createdBy: string;
+}
+
+export interface AppointmentLetterPage {
+  id: string;
+  householdId: string;
+  letterId: string;
+  pageNumber: number;
+  mimeType: 'image/jpeg';
+  imageDataUrl: string;
   createdBy: string;
 }
 
@@ -164,6 +260,7 @@ export interface OCRScanResult {
   checklist: string[];
   notes: string;
   extractedSummary: string;
+  searchableText?: string;
   confidenceNote: string;
 }
 
@@ -382,6 +479,7 @@ export const LIMITS = {
   LETTER_TITLE_MAX: 140,
   LETTER_FILENAME_MAX: 140,
   LETTER_PAGE_COUNT_MAX: 50,
+  LETTER_STORED_PAGES_MAX: 15,
   LETTER_DATA_URL_MAX: 450000,
   LETTER_TARGET_DATA_URL_MAX: 320000,
   LETTER_PATIENT_MAX: 80,
@@ -390,6 +488,7 @@ export const LIMITS = {
   LETTER_REFERENCE_MAX: 60,
   LETTER_PHONE_MAX: 40,
   LETTER_SUMMARY_MAX: 3000,
+  LETTER_SEARCH_TEXT_MAX: 40000,
   MEMBER_IDS_MAX: 15,
   CHECKLIST_MAX: 25,
   CHECKLIST_TEXT_MAX: 140,

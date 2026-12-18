@@ -118,6 +118,10 @@
           "type": "array",
           "description": "Lowercased member emails used to auto-match authenticated family users on sign-in."
         },
+        "binSettings": {
+          "type": "object",
+          "description": "Saved Bridgend council bin lookup settings ({ provider, propertyId, postcode, house, address, autoSync, lastSyncedAt, lastStatus, lastDiagnosticCode, lastError })."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -478,6 +482,12 @@
           "minLength": 0,
           "maxLength": 3000
         },
+        "searchableText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40000,
+          "description": "Combined OCR/PDF plain text across all pages of the letter for archive word search."
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,
@@ -508,6 +518,63 @@
         "referenceNumber",
         "contactPhone",
         "extractedSummary",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LetterPage": {
+      "title": "LetterPage",
+      "description": "Additional compressed JPEG page (pages 2..15) belonging to a multi-page AppointmentLetter.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "letterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageNumber": {
+          "type": "integer",
+          "description": "1-indexed page number within the letter (2-15)."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg"]
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 450000,
+          "description": "Compressed base64 JPEG data URL (data:image/jpeg;base64,...)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "letterId",
+        "pageNumber",
+        "mimeType",
+        "imageDataUrl",
         "createdBy",
         "createdAt",
         "updatedAt"
@@ -885,6 +952,87 @@
         "updatedAt"
       ]
     },
+    "BinScheduleCache": {
+      "title": "BinScheduleCache",
+      "description": "Cached Bridgend council rubbish & recycling service dates and projected collections for offline resilience.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["bridgend"]
+        },
+        "propertyId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[0-9]{6,16}$"
+        },
+        "postcode": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "house": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "portalUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "fetchedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastStatus": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "lastDiagnosticCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "services": {
+          "type": "array",
+          "description": "Parsed collection streams from Bridgend portal."
+        },
+        "occurrences": {
+          "type": "array",
+          "description": "Projected weekly recycling & fortnightly all-bins dates."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "householdId",
+        "provider",
+        "propertyId",
+        "services",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
     "FamilyListItem": {
       "title": "FamilyListItem",
       "description": "Item in shared family shopping list (CinnaNone & RememberThings).",
@@ -1012,7 +1160,11 @@
     },
     "/households/{householdId}/letters/{letterId}": {
       "schema": { "$ref": "#/entities/AppointmentLetter" },
-      "description": "Lazy-loaded household-synced compressed JPEG copies of scanned hospital and clinic appointment letters."
+      "description": "Lazy-loaded household-synced compressed JPEG copies of scanned hospital and clinic appointment letters (page 1 + searchable text)."
+    },
+    "/households/{householdId}/letterPages/{pageId}": {
+      "schema": { "$ref": "#/entities/LetterPage" },
+      "description": "Additional compressed JPEG pages (pages 2..15) for multi-page hospital letters."
     },
     "/households/{householdId}/timetables/{timetableId}": {
       "schema": { "$ref": "#/entities/SchoolTimetable" },
@@ -1021,6 +1173,10 @@
     "/households/{householdId}/workRotas/{profileId}": {
       "schema": { "$ref": "#/entities/WorkRotaConfig" },
       "description": "Per-adult work rota shift hour defaults and version sync metadata."
+    },
+    "/households/{householdId}/binSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/BinScheduleCache" },
+      "description": "Cached Bridgend bin & recycling schedule for household offline resilience."
     },
     "/timetableShares/{shareToken}": {
       "schema": { "$ref": "#/entities/TimetableShare" },

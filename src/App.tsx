@@ -181,6 +181,23 @@ function WorkspaceShell() {
     dateISO: string;
     nonce: number;
   } | null>(null);
+  const [calendarFocusRequest, setCalendarFocusRequest] = useState<{
+    dateISO?: string;
+    eventId?: string;
+    nonce: number;
+  } | null>(null);
+  const [schoolFocusRequest, setSchoolFocusRequest] = useState<{
+    dateISO?: string;
+    childId?: string;
+    lessonId?: string;
+    nonce: number;
+  } | null>(null);
+  const [workFocusRequest, setWorkFocusRequest] = useState<{
+    dateISO?: string;
+    memberId?: string;
+    eventId?: string;
+    nonce: number;
+  } | null>(null);
   const pendingNotificationTapRef = useRef<NotificationTapPayload | null>(null);
 
   // System back-button coordination via guarded browser history state
@@ -319,7 +336,45 @@ function WorkspaceShell() {
   }, [closeAllModalsLocal]);
 
   const navigateToView = useCallback(
-    (nextView: AppView) => {
+    (
+      nextView: AppView,
+      focus?: {
+        dateISO?: string;
+        memberId?: string;
+        childId?: string;
+        lessonId?: string;
+        eventId?: string;
+      }
+    ) => {
+      if (focus) {
+        const nonce = Date.now();
+        if (nextView === 'calendar') {
+          setCalendarFocusRequest({
+            dateISO: focus.dateISO,
+            eventId: focus.eventId,
+            nonce,
+          });
+        } else if (nextView === 'school') {
+          setSchoolFocusRequest({
+            dateISO: focus.dateISO,
+            childId: focus.childId,
+            lessonId: focus.lessonId,
+            nonce,
+          });
+        } else if (nextView === 'work') {
+          setWorkFocusRequest({
+            dateISO: focus.dateISO,
+            memberId: focus.memberId,
+            eventId: focus.eventId,
+            nonce,
+          });
+        } else if (nextView === 'planner') {
+          if (focus.dateISO) {
+            setPlannerFocusRequest({ dateISO: focus.dateISO, nonce });
+          }
+        }
+      }
+
       const hadModal = activeModalRef.current !== 'none';
       if (nextView !== 'letter') {
         setViewingLetterId(null);
@@ -719,6 +774,7 @@ function WorkspaceShell() {
                       onOpenGoogleCalendar={() => openGoogleCalendar(null)}
                       onViewLetterId={(id) => openLetterScreen(id, null)}
                       onNavigate={navigateToView}
+                      focusRequest={calendarFocusRequest}
                     />
                   ) : activeView === 'hospital' ? (
                     <HospitalView
@@ -744,6 +800,7 @@ function WorkspaceShell() {
                       onAddEvent={openAddEvent}
                       onEditEvent={openEditEvent}
                       onImportWorkRota={openWorkRota}
+                      focusRequest={workFocusRequest}
                     />
                   ) : activeView === 'school' ? (
                     <SchoolView
@@ -751,6 +808,7 @@ function WorkspaceShell() {
                       onEditEvent={openEditEvent}
                       onAddEvent={openAddEvent}
                       onOpenSettings={() => navigateToView('settings')}
+                      focusRequest={schoolFocusRequest}
                     />
                   ) : activeView === 'birthdays' ? (
                     <BirthdaysView
