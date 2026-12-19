@@ -565,6 +565,7 @@ function WorkspaceShell() {
         url.searchParams.set('mode', 'display');
       } else {
         url.searchParams.delete('mode');
+        url.searchParams.delete('preset');
       }
       window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     } catch {
@@ -731,6 +732,7 @@ function WorkspaceShell() {
             <KitchenDisplayView
               onExit={exitKitchenDisplay}
               onAddEvent={openAddEvent}
+              onAddReminder={openAddReminder}
               onEditEvent={openEditEvent}
             />
           </Suspense>
@@ -860,7 +862,7 @@ function WorkspaceShell() {
           defaultCategory={defaultEventCategory}
           onClose={dismissModalWithHistory}
           onViewLetterId={(lid) => openLetterScreen(lid, null)}
-          onScanAndAttach={(evt) => openScanner(evt)}
+          onScanAndAttach={kitchenDisplayOpen ? undefined : (evt) => openScanner(evt)}
           onSyncToGoogle={(evt) => openGoogleCalendar(evt)}
         />
       </ErrorBoundary>

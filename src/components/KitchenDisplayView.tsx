@@ -2,15 +2,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
+  BellPlus,
+  BookmarkCheck,
+  Briefcase,
   Cake,
   CalendarDays,
+  CalendarPlus,
   Check,
   ChefHat,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Eye,
   EyeOff,
+  GraduationCap,
   LayoutGrid,
   MapPin,
   Maximize2,
@@ -20,30 +27,39 @@ import {
   Pin,
   Plus,
   Shirt,
+  SlidersHorizontal,
   Star,
+  Stethoscope,
   Sun,
+  Trash2,
   Type,
 } from 'lucide-react';
 import { useFamily } from '../context/FamilyContext';
 import { CATEGORY_MAP, formatBirthdayDisplayTitle } from '../data/categories';
 import {
   AUTO_DISPLAY_STORAGE_KEY,
+  DISPLAY_PRESET_STORAGE_KEY,
+  type DisplayPreset,
   type EventCategory,
   type ExpandedEventOccurrence,
   type FamilyEvent,
   type ReminderNote,
+  type ReminderTopic,
 } from '../types';
+import { ErrorBoundary } from './ErrorBoundary';
 import { MemberAvatar, MemberAvatarStack } from './MemberAvatar';
 import { useWakeLock } from '../hooks/useWakeLock';
 import {
   addDaysISO,
   diffDaysISO,
   expandEventsInRange,
+  formatCountdown,
   formatDateRange,
   formatDayHeading,
   formatShortDate,
   getMondayStartMonthGrid,
   getMonthLabel,
+  getNextBirthdayOccurrence,
   isWeekendISO,
   parseISODate,
   toISODate,
@@ -58,46 +74,85 @@ import {
   type TimetableDayExtras,
 } from '../utils/schoolCalendarUtils';
 import {
+  BIN_REMINDER_ID,
+  formatBinCollectionTitle,
+  getBinCollectionKind,
+  isBinCollectionEvent,
+} from '../utils/binCollectionUtils';
+import {
+  detectPracticalKitCue,
+  formatLessonTimeRange,
+  formatRoomLabel,
+  formatWeekLabel,
+  getWeekdayNumber,
+  resolveActiveTimetableWeek,
+  sortTimetableLessons,
+} from '../utils/timetableUtils';
+import {
   formatWorkRotaDisplayTitle,
   isWorkRotaDayOff,
   isWorkRotaEvent,
   isWorkRotaStarred,
 } from '../utils/workRotaUtils';
+import { KitchenBirthdaysPanel } from './kitchen/KitchenBirthdaysPanel';
+import { KitchenHospitalPanel } from './kitchen/KitchenHospitalPanel';
+import { KitchenRemindersPanel } from './kitchen/KitchenRemindersPanel';
+import { KitchenSchoolPanel } from './kitchen/KitchenSchoolPanel';
+import { KitchenWorkPanel } from './kitchen/KitchenWorkPanel';
+import {
+  DISPLAY_AUTONIGHT_STORAGE_KEY,
+  DISPLAY_LESSONS_OPEN_STORAGE_KEY,
+  DISPLAY_SCALE_STORAGE_KEY,
+  DISPLAY_WAKELOCK_STORAGE_KEY,
+  filterHolidayForWeekend,
+  formatSchoolBreakLabel,
+  getPresetDefaultAddCategory,
+  getPresetDefaultAddTopic,
+  HOLIDAY_CATS,
+  readStoredFlag,
+  readStoredPreset,
+  readStoredScaleForPreset,
+  SECTION_TITLES,
+  WEEKDAYS,
+  type DisplayFocusRequest,
+  type KitchenSection,
+  type TextScale,
+} from './kitchen/kitchenTypes';
 
-export { AUTO_DISPLAY_STORAGE_KEY };
-const DISPLAY_SCALE_STORAGE_KEY = 'rememberthings_display_scale';
-const DISPLAY_AUTONIGHT_STORAGE_KEY = 'rememberthings_display_autonight';
-const DISPLAY_WAKELOCK_STORAGE_KEY = 'rememberthings_display_wakelock';
-
-type BoardTab = 'today' | 'month';
-type TextScale = 'normal' | 'large';
-
+export { AUTO_DISPLAY_STORAGE_KEY, DISPLAY_PRESET_STORAGE_KEY };
 
 interface KitchenDisplayViewProps {
+  initialPreset?: DisplayPreset | null;
   onExit: () => void;
   onAddEvent: (opts?: { date?: string; category?: EventCategory }) => void;
+  onAddReminder: (opts?: { date?: string; topic?: ReminderTopic }) => void;
   onEditEvent: (event: FamilyEvent) => void;
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const HOLIDAY_CATS = new Set<EventCategory>(['school_holiday', 'inset', 'bank_holiday']);
+const NAV_ITEMS: Array<{
+  id: KitchenSection;
+  label: string;
+  shortLabel: string;
+  icon: typeof CalendarDays;
+}> = [
+  { id: 'today', label: 'Today', shortLabel: 'Today', icon: CalendarDays },
+  { id: 'month', label: 'Month', shortLabel: 'Month', icon: LayoutGrid },
+  { id: 'school', label: 'School', shortLabel: 'School', icon: GraduationCap },
+  { id: 'work', label: 'Work', shortLabel: 'Work', icon: Briefcase },
+  { id: 'hospital', label: 'Hospital', shortLabel: 'Health', icon: Stethoscope },
+  { id: 'birthdays', label: 'Birthdays', shortLabel: 'Bdays', icon: Cake },
+  { id: 'reminders', label: 'Reminders', shortLabel: 'Notes', icon: BookmarkCheck },
+];
 
-function readStoredFlag(key: string, fallback: boolean): boolean {
+function syncPresetQueryParam(preset: DisplayPreset): void {
   try {
-    const val = localStorage.getItem(key);
-    if (val === '1') return true;
-    if (val === '0') return false;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('mode') === 'display') {
+      url.searchParams.set('preset', preset);
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
   } catch {
-    // ignore storage errors
-  }
-  return fallback;
-}
-
-function readStoredScale(): TextScale {
-  try {
-    return localStorage.getItem(DISPLAY_SCALE_STORAGE_KEY) === 'large' ? 'large' : 'normal';
-  } catch {
-    return 'normal';
+    // ignore history errors in embedded frames
   }
 }
 
@@ -186,8 +241,10 @@ const KitchenClockReadout = React.memo(function KitchenClockReadout({
 });
 
 export function KitchenDisplayView({
+  initialPreset,
   onExit,
   onAddEvent,
+  onAddReminder,
   onEditEvent,
 }: KitchenDisplayViewProps) {
   const {
@@ -209,8 +266,12 @@ export function KitchenDisplayView({
   const todayISO = clockBoundary.todayISO;
   const prevTodayRef = useRef(todayISO);
 
-  const [boardTab, setBoardTab] = useState<BoardTab>('today');
-  const [textScale, setTextScale] = useState<TextScale>(readStoredScale);
+  const [preset, setPreset] = useState<DisplayPreset>(() => readStoredPreset(initialPreset));
+  const [activeSection, setActiveSection] = useState<KitchenSection>('today');
+  const boardTab = activeSection === 'month' ? 'month' : 'today';
+  const [textScale, setTextScale] = useState<TextScale>(() =>
+    readStoredScaleForPreset(readStoredPreset(initialPreset))
+  );
   const [autoNight, setAutoNight] = useState<boolean>(() =>
     readStoredFlag(DISPLAY_AUTONIGHT_STORAGE_KEY, true)
   );
@@ -218,6 +279,11 @@ export function KitchenDisplayView({
     readStoredFlag(DISPLAY_WAKELOCK_STORAGE_KEY, true)
   );
   const { isSupported: wakeLockSupported, isActive: wakeLockActive } = useWakeLock(wakeLockWanted);
+
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
@@ -233,6 +299,109 @@ export function KitchenDisplayView({
   });
   const [selectedMonthDay, setSelectedMonthDay] = useState<string>(todayISO);
   const [togglingRemId, setTogglingRemId] = useState<string | null>(null);
+  const [displayFocus, setDisplayFocus] = useState<DisplayFocusRequest | null>(null);
+  const focusNonceRef = useRef(0);
+  const [lessonsOpen, setLessonsOpen] = useState<boolean>(() =>
+    readStoredFlag(DISPLAY_LESSONS_OPEN_STORAGE_KEY, false)
+  );
+
+  const toggleLessonsOpen = () => {
+    setLessonsOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(DISPLAY_LESSONS_OPEN_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const navigateDisplaySection = useCallback(
+    (section: KitchenSection, focus?: Omit<DisplayFocusRequest, 'nonce'>) => {
+      if (section === 'month' && focus?.dateISO) {
+        const d = parseISODate(focus.dateISO);
+        setMonthCursor({ year: d.getFullYear(), month: d.getMonth() });
+        setSelectedMonthDay(focus.dateISO);
+      }
+      if (
+        focus &&
+        (section === 'school' || section === 'work' || section === 'hospital')
+      ) {
+        focusNonceRef.current += 1;
+        setDisplayFocus({ ...focus, nonce: focusNonceRef.current });
+      } else {
+        setDisplayFocus(null);
+      }
+      setActiveSection(section);
+    },
+    []
+  );
+
+  const routeOccurrenceToTab = useCallback(
+    (occ: ExpandedEventOccurrence, dateISO: string) => {
+      const ev = occ.event;
+      if (isWorkRotaEvent(ev) || ev.category === 'work') {
+        navigateDisplaySection('work', {
+          dateISO,
+          memberId: ev.memberIds[0],
+          eventId: ev.id,
+        });
+      } else if (ev.category === 'health') {
+        navigateDisplaySection('hospital', {
+          dateISO,
+          memberId: ev.memberIds[0],
+          eventId: ev.id,
+        });
+      } else if (ev.category === 'school_holiday' || ev.category === 'inset') {
+        navigateDisplaySection('school', { dateISO });
+      } else if (ev.category === 'birthday') {
+        navigateDisplaySection('birthdays', { dateISO, eventId: ev.id });
+      } else {
+        navigateDisplaySection('month', { dateISO, eventId: ev.id });
+      }
+    },
+    [navigateDisplaySection]
+  );
+
+  useEffect(() => {
+    if (!addMenuOpen && !controlsOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (addMenuOpen && addMenuRef.current && !addMenuRef.current.contains(target)) {
+        setAddMenuOpen(false);
+      }
+      if (controlsOpen && controlsRef.current && !controlsRef.current.contains(target)) {
+        setControlsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAddMenuOpen(false);
+        setControlsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [addMenuOpen, controlsOpen]);
+
+  const handleSelectPreset = (next: DisplayPreset) => {
+    setPreset(next);
+    try {
+      localStorage.setItem(DISPLAY_PRESET_STORAGE_KEY, next);
+      // Apply preset's natural scale default if user switches presets
+      const suggestedScale: TextScale = next === 'show8' ? 'large' : 'normal';
+      setTextScale(suggestedScale);
+      localStorage.setItem(DISPLAY_SCALE_STORAGE_KEY, suggestedScale);
+    } catch {
+      // ignore storage errors
+    }
+    syncPresetQueryParam(next);
+  };
 
   // Only re-render the full board when the calendar day rolls over or night-mode boundary crosses (07:00 / 21:00)
   useEffect(() => {
@@ -438,7 +607,10 @@ export function KitchenDisplayView({
 
   const todayData = useMemo(() => {
     const covering = weekOccurrences.filter(
-      (o) => o.startDate <= todayISO && o.endDate >= todayISO
+      (o) =>
+        o.startDate <= todayISO &&
+        o.endDate >= todayISO &&
+        filterHolidayForWeekend(o, todayISO)
     );
     const holidayOccs = covering.filter((o) => HOLIDAY_CATS.has(o.event.category));
     const regularOccs = covering.filter((o) => !HOLIDAY_CATS.has(o.event.category));
@@ -455,9 +627,16 @@ export function KitchenDisplayView({
 
     const hasBankHolEvent = holidayOccs.some((o) => o.event.category === 'bank_holiday');
     const officialBankHolTitle = !hasBankHolEvent ? bankHolidayByDate.get(todayISO) || null : null;
+    const hasBinEvt = regularOccs.some((o) => isBinCollectionEvent(o.event));
 
     const dueOrOverdueRaw = reminders
-      .filter((r) => !r.completed && Boolean(r.dueDate) && r.dueDate <= todayISO)
+      .filter(
+        (r) =>
+          !r.completed &&
+          Boolean(r.dueDate) &&
+          r.dueDate <= todayISO &&
+          !(hasBinEvt && r.dueDate === todayISO && r.id === BIN_REMINDER_ID)
+      )
       .sort((a, b) => {
         if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -481,6 +660,51 @@ export function KitchenDisplayView({
     };
   }, [weekOccurrences, todayISO, bankHolidayByDate, reminders]);
 
+  const todayTimetableGroups = useMemo(() => {
+    const weekday = getWeekdayNumber(todayISO);
+    if (!weekday || timetables.length === 0) return [];
+
+    return timetables
+      .filter((tt) => Boolean(tt.showOnMyDay))
+      .map((tt) => {
+        const profile = profileMap.get(tt.childId) ?? null;
+        const childName = profile?.name ?? (tt.label || 'Child');
+        const dayOff = findSchoolDayOffReason(
+          todayISO,
+          [tt.childId],
+          events,
+          publicBankHolidays,
+          allChildIds
+        );
+        const weekCode = resolveActiveTimetableWeek(tt, todayISO, events);
+        const dayLessons = sortTimetableLessons(
+          tt.lessons.filter(
+            (l) =>
+              l.day === weekday &&
+              (tt.rotation === 'single' ? true : l.week === weekCode) &&
+              l.kind !== 'break' &&
+              l.kind !== 'registration'
+          )
+        );
+        return {
+          timetable: tt,
+          profile,
+          childName,
+          weekCode,
+          dayOff,
+          lessons: dayLessons,
+        };
+      })
+      .filter((group) => group.lessons.length > 0 || Boolean(group.dayOff))
+      .sort((a, b) => a.childName.localeCompare(b.childName));
+  }, [todayISO, timetables, events, publicBankHolidays, allChildIds, profileMap]);
+
+  const nextHealth = useMemo(() => {
+    const yearOut = addDaysISO(todayISO, 365);
+    const upcomingOccs = expandEventsInRange(events, todayISO, yearOut);
+    return upcomingOccs.find((o) => o.event.category === 'health') || null;
+  }, [events, todayISO]);
+
   const todayPeGroup = useMemo(
     () =>
       groupPeKitForDay(todayData.todayPeReminders, todayExtras.peKit, profileMap, {
@@ -503,7 +727,8 @@ export function KitchenDisplayView({
   const next7Days = useMemo(() => {
     const groups: Array<{
       iso: string;
-      label: string;
+      weekday: string;
+      dayMonth: string;
       officialBankHol: string | null;
       occs: ExpandedEventOccurrence[];
       rems: ReminderNote[];
@@ -513,7 +738,14 @@ export function KitchenDisplayView({
 
     for (let offset = 1; offset <= 7; offset++) {
       const iso = addDaysISO(todayISO, offset);
-      const occs = weekOccurrences.filter((o) => o.startDate <= iso && o.endDate >= iso);
+      // Hide multi-day school holidays from Next 7 days and weekends while keeping INSET & bank holidays
+      const occs = weekOccurrences.filter(
+        (o) =>
+          o.startDate <= iso &&
+          o.endDate >= iso &&
+          o.event.category !== 'school_holiday' &&
+          filterHolidayForWeekend(o, iso)
+      );
       occs.sort((a, b) => {
         const aHol = HOLIDAY_CATS.has(a.event.category);
         const bHol = HOLIDAY_CATS.has(b.event.category);
@@ -527,8 +759,11 @@ export function KitchenDisplayView({
         }
         return a.event.title.localeCompare(b.event.title);
       });
+      const hasBinEvt = occs.some((o) => isBinCollectionEvent(o.event));
       const rems = reminders
-        .filter((r) => !r.completed && r.dueDate === iso)
+        .filter(
+          (r) => !r.completed && r.dueDate === iso && !(hasBinEvt && r.id === BIN_REMINDER_ID)
+        )
         .sort((a, b) => a.title.localeCompare(b.title));
       const hasBankHolEvent = occs.some((o) => o.event.category === 'bank_holiday');
       const officialBankHol = !hasBankHolEvent ? bankHolidayByDate.get(iso) || null : null;
@@ -542,8 +777,9 @@ export function KitchenDisplayView({
         extras.ingredients.length > 0
       ) {
         const d = parseISODate(iso);
-        const formatted = d.toLocaleDateString('en-GB', {
-          weekday: 'short',
+        const weekday =
+          offset === 1 ? 'Tmrw' : d.toLocaleDateString('en-GB', { weekday: 'short' });
+        const dayMonth = d.toLocaleDateString('en-GB', {
           day: 'numeric',
           month: 'short',
         });
@@ -555,7 +791,8 @@ export function KitchenDisplayView({
         });
         groups.push({
           iso,
-          label: offset === 1 ? `Tomorrow · ${formatted}` : formatted,
+          weekday,
+          dayMonth,
           officialBankHol,
           occs,
           rems,
@@ -566,6 +803,29 @@ export function KitchenDisplayView({
     }
     return groups;
   }, [todayISO, weekOccurrences, reminders, bankHolidayByDate, weekExtrasMap, profileMap, events, publicBankHolidays, allChildIds]);
+
+  const next7DaysRangeLabel = useMemo(() => {
+    const startD = parseISODate(addDaysISO(todayISO, 1));
+    const endD = parseISODate(addDaysISO(todayISO, 7));
+    const startDay = startD.getDate();
+    const endFormatted = endD.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    return `${startDay}–${endFormatted}`;
+  }, [todayISO]);
+
+  const next7DaysTotalItems = useMemo(
+    () =>
+      next7Days.reduce(
+        (sum, g) =>
+          sum +
+          g.occs.length +
+          (g.officialBankHol ? 1 : 0) +
+          (g.groupPe.peGroup ? 1 : 0) +
+          g.extras.ingredients.length +
+          g.groupPe.otherReminders.length,
+        0
+      ),
+    [next7Days]
+  );
 
   const pinnedReminders = useMemo(() => {
     const shownIds = new Set([
@@ -583,6 +843,25 @@ export function KitchenDisplayView({
         return a.title.localeCompare(b.title);
       });
   }, [reminders, todayData.dueOrOverdue, todayData.todayPeReminders]);
+
+  const dueReminderBadgeCount = useMemo(
+    () => reminders.filter((r) => !r.completed && Boolean(r.dueDate) && r.dueDate <= todayISO).length,
+    [reminders, todayISO]
+  );
+
+  const upcomingBirthdays30d = useMemo(
+    () =>
+      events
+        .filter((e) => e.category === 'birthday')
+        .map((event) => ({
+          event,
+          occ: getNextBirthdayOccurrence(event, todayISO),
+          title: getEventTitle(event),
+        }))
+        .filter((item) => item.occ.daysAway <= 30)
+        .sort((a, b) => a.occ.daysAway - b.occ.daysAway || a.title.localeCompare(b.title)),
+    [events, todayISO, getEventTitle]
+  );
 
   // Month board computations
   const monthCells = useMemo(
@@ -606,7 +885,12 @@ export function KitchenDisplayView({
     >();
 
     for (const cell of monthCells) {
-      const dayOccs = occs.filter((o) => o.startDate <= cell.iso && o.endDate >= cell.iso);
+      const dayOccs = occs.filter(
+        (o) =>
+          o.startDate <= cell.iso &&
+          o.endDate >= cell.iso &&
+          filterHolidayForWeekend(o, cell.iso)
+      );
       dayOccs.sort((a, b) => {
         const aHol = HOLIDAY_CATS.has(a.event.category);
         const bHol = HOLIDAY_CATS.has(b.event.category);
@@ -620,8 +904,11 @@ export function KitchenDisplayView({
         }
         return a.event.title.localeCompare(b.event.title);
       });
+      const hasBinEvt = dayOccs.some((o) => isBinCollectionEvent(o.event));
       const dayRems = reminders
-        .filter((r) => !r.completed && r.dueDate === cell.iso)
+        .filter(
+          (r) => !r.completed && r.dueDate === cell.iso && !(hasBinEvt && r.id === BIN_REMINDER_ID)
+        )
         .sort((a, b) => a.title.localeCompare(b.title));
       const hasBankHol = dayOccs.some((o) => o.event.category === 'bank_holiday');
       map.set(cell.iso, {
@@ -636,8 +923,13 @@ export function KitchenDisplayView({
   const selectedDayBucket = useMemo(() => {
     const existing = monthBuckets.get(selectedMonthDay);
     if (existing) return existing;
-    const occs = expandEventsInRange(events, selectedMonthDay, selectedMonthDay);
-    const rems = reminders.filter((r) => !r.completed && r.dueDate === selectedMonthDay);
+    const occs = expandEventsInRange(events, selectedMonthDay, selectedMonthDay).filter((o) =>
+      filterHolidayForWeekend(o, selectedMonthDay)
+    );
+    const hasBinEvt = occs.some((o) => isBinCollectionEvent(o.event));
+    const rems = reminders.filter(
+      (r) => !r.completed && r.dueDate === selectedMonthDay && !(hasBinEvt && r.id === BIN_REMINDER_ID)
+    );
     const hasBankHol = occs.some((o) => o.event.category === 'bank_holiday');
     return {
       occs,
@@ -724,179 +1016,376 @@ export function KitchenDisplayView({
     setSelectedMonthDay(todayISO);
   };
 
+  const isShow8 = preset === 'show8';
+  const defaultAddDate = activeSection === 'month' ? selectedMonthDay : todayISO;
+  const defaultAddCategory = getPresetDefaultAddCategory(activeSection);
+  const defaultAddTopic = getPresetDefaultAddTopic(activeSection);
+
   return (
     <div className={effectiveDark ? 'dark' : ''}>
-      <div className="min-h-dvh md:h-dvh bg-[#FDFBF5] dark:bg-[#0B1220] text-stone-900 dark:text-stone-100 flex flex-col md:overflow-hidden select-none">
-        {/* Top wallboard bar: 3px sunflower yellow signature stripe */}
-        <header className="shrink-0 bg-white/95 dark:bg-[#111A2B]/95 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] pt-safe px-safe-inset">
-          <div className="px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-            {/* Clock + Date + Brand */}
-            <div className="flex items-center gap-3 min-w-0">
-              <img
-                src="/assets/rememberthings_icon.jpg"
-                alt="Remember Things"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover ring-1 ring-brand-900/10 dark:ring-gold-400/25 shrink-0"
-              />
-              <KitchenClockReadout
-                isLarge={isLarge}
-                householdName={household?.name}
-                autoNightActiveNow={autoNightActiveNow}
-              />
-            </div>
+      <div className="min-h-dvh md:h-dvh bg-[#FDFBF5] dark:bg-[#0B1220] text-stone-900 dark:text-stone-100 flex flex-col md:flex-row md:overflow-hidden select-none">
+        {/* LEFT SIDE RAIL / SIDEBAR (Show 8 compact rail · Tablet wider sidebar) */}
+        <nav
+          aria-label="Kitchen display sections"
+          className={`hidden md:flex shrink-0 flex-col bg-white/95 dark:bg-[#111A2B]/95 border-r border-[#E6DFCC] dark:border-[#223250] border-t-[3px] border-t-[#FFCB15] pt-safe pb-safe ${
+            isShow8 ? 'w-[88px]' : 'w-[88px] lg:w-[196px]'
+          }`}
+        >
+          <div
+            className={`shrink-0 flex items-center gap-2.5 border-b border-[#ECE6D6] dark:border-[#223250] ${
+              isShow8 ? 'justify-center py-3 px-2' : 'justify-center lg:justify-start py-3 px-2 lg:px-4'
+            }`}
+          >
+            <img
+              src="/assets/rememberthings_icon.jpg"
+              alt="Remember Things"
+              className="w-9 h-9 rounded-xl object-cover ring-1 ring-brand-900/10 dark:ring-gold-400/25 shrink-0"
+            />
+            {!isShow8 && (
+              <div className="hidden lg:block min-w-0">
+                <p className="font-display text-sm font-extrabold tracking-tight truncate">
+                  <span className="text-brand-700 dark:text-gold-400">Remember</span>
+                  <span className="text-brand-900 dark:text-white">Things</span>
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                  Tablet display
+                </p>
+              </div>
+            )}
+          </div>
 
-            {/* View switcher: Today & Week | Month board */}
-            <div
-              role="tablist"
-              aria-label="Kitchen display layout"
-              className="inline-flex items-center bg-[#F4EFE0] dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={boardTab === 'today'}
-                onClick={() => setBoardTab('today')}
-                className={`min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  boardTab === 'today'
-                    ? 'bg-white dark:bg-gold-400 text-brand-900 dark:text-brand-950 shadow-xs'
-                    : 'text-stone-600 dark:text-stone-300 hover:text-brand-900 dark:hover:text-white'
-                }`}
-              >
-                <CalendarDays className="w-4 h-4 shrink-0" />
-                <span>Today &amp; Week</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={boardTab === 'month'}
-                onClick={() => setBoardTab('month')}
-                className={`min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  boardTab === 'month'
-                    ? 'bg-white dark:bg-gold-400 text-brand-900 dark:text-brand-950 shadow-xs'
-                    : 'text-stone-600 dark:text-stone-300 hover:text-brand-900 dark:hover:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4 shrink-0" />
-                <span>Month</span>
-              </button>
-            </div>
-
-            {/* Toolbar controls (touch-friendly for Echo Show 8) */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleScale}
-                aria-pressed={isLarge}
-                title={isLarge ? 'Switch to normal text size' : 'Switch to large across-the-room text'}
-                className={`min-h-[42px] min-w-[42px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  isLarge
-                    ? 'bg-gold-100 dark:bg-gold-400/20 border-gold-400/70 text-brand-900 dark:text-gold-300'
-                    : 'bg-white dark:bg-[#152036] border-[#DAD1BA] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45]'
-                }`}
-              >
-                <Type className="w-4 h-4 shrink-0" />
-                <span className="hidden xl:inline">{isLarge ? 'Large' : 'Normal'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleToggleAutoNight}
-                aria-pressed={autoNight}
-                title={
-                  autoNight
-                    ? 'Auto night theme on (dark 21:00–07:00)'
-                    : 'Auto night theme off'
-                }
-                className={`min-h-[42px] min-w-[42px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  autoNight
-                    ? 'bg-brand-50 dark:bg-brand-800/70 border-brand-300 dark:border-brand-500 text-brand-900 dark:text-gold-300'
-                    : 'bg-white dark:bg-[#152036] border-[#DAD1BA] dark:border-[#283A5C] text-stone-600 dark:text-stone-300 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45]'
-                }`}
-              >
-                {effectiveDark ? (
-                  <Moon className="w-4 h-4 shrink-0" />
-                ) : (
-                  <Sun className="w-4 h-4 shrink-0" />
-                )}
-                <span className="hidden xl:inline">Auto night</span>
-              </button>
-
-              {wakeLockSupported && (
+          <div className="flex-1 min-h-0 overflow-y-auto py-2 px-1.5 lg:px-2.5 space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              const count =
+                item.id === 'reminders'
+                  ? dueReminderBadgeCount
+                  : item.id === 'birthdays'
+                    ? upcomingBirthdays30d.length
+                    : 0;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={handleToggleWakeLock}
-                  aria-pressed={wakeLockWanted}
-                  title={
-                    wakeLockWanted
-                      ? wakeLockActive
-                        ? 'Keeping screen awake'
-                        : 'Keep awake enabled (re-arms automatically)'
-                      : 'Allow screen to sleep normally'
-                  }
-                  className={`min-h-[42px] min-w-[42px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    wakeLockWanted
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200'
-                      : 'bg-white dark:bg-[#152036] border-[#DAD1BA] dark:border-[#283A5C] text-stone-600 dark:text-stone-300 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45]'
+                  onClick={() => setActiveSection(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative w-full rounded-xl flex transition-colors whitespace-nowrap ${
+                    isShow8
+                      ? 'flex-col items-center justify-center gap-1 min-h-[58px] px-1 py-2'
+                      : 'flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-3 min-h-[56px] lg:min-h-[48px] px-1 lg:px-3 py-2'
+                  } ${
+                    active
+                      ? 'bg-gold-100/95 dark:bg-gold-400/18 text-brand-900 dark:text-gold-300 font-bold'
+                      : 'text-stone-600 dark:text-stone-300 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] font-medium'
                   }`}
                 >
-                  {wakeLockWanted ? (
-                    <Eye className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <EyeOff className="w-4 h-4 shrink-0" />
+                  <span className="relative shrink-0">
+                    <Icon className={isShow8 ? 'w-5 h-5' : 'w-5 h-5'} />
+                    {count > 0 && isShow8 && (
+                      <span className="absolute -top-1.5 -right-2 text-[10px] font-extrabold tabular-nums text-brand-800 dark:text-gold-400 leading-none">
+                        {count > 9 ? '9+' : count}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={`truncate ${
+                      isShow8
+                        ? 'text-[11px] leading-none'
+                        : 'text-[11px] lg:text-sm leading-tight'
+                    }`}
+                  >
+                    {isShow8 ? item.shortLabel : (
+                      <>
+                        <span className="lg:hidden">{item.shortLabel}</span>
+                        <span className="hidden lg:inline">{item.label}</span>
+                      </>
+                    )}
+                  </span>
+                  {count > 0 && !isShow8 && (
+                    <span className="hidden lg:inline ml-auto text-xs font-bold tabular-nums text-brand-700 dark:text-gold-400">
+                      {count > 9 ? '9+' : count}
+                    </span>
                   )}
-                  <span className="hidden xl:inline">Awake</span>
                 </button>
-              )}
+              );
+            })}
+          </div>
 
-              {fullscreenSupported && (
+          <div className="shrink-0 p-2 border-t border-[#ECE6D6] dark:border-[#223250] text-center">
+            <span className="text-[10px] font-semibold text-stone-400 dark:text-stone-500">
+              {isShow8 ? 'Show 8' : (
+                <>
+                  <span className="lg:hidden">Tablet</span>
+                  <span className="hidden lg:inline">Tablet mode</span>
+                </>
+              )}
+            </span>
+          </div>
+        </nav>
+
+        {/* RIGHT STAGE: Top Single-Row Header + Active Section Panel */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          {/* Single-row uncluttered top bar: 3px sunflower yellow signature stripe */}
+          <header className="shrink-0 bg-white/95 dark:bg-[#111A2B]/95 backdrop-blur-md border-t-[3px] border-t-[#FFCB15] border-b border-[#E6DFCC] dark:border-[#223250] pt-safe px-safe-inset z-20">
+            <div className="px-3.5 sm:px-5 h-[60px] sm:h-[64px] flex items-center justify-between gap-2.5 sm:gap-4">
+              {/* Clock + Date + Section title */}
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src="/assets/rememberthings_icon.jpg"
+                  alt="Remember Things"
+                  className="md:hidden w-8 h-8 rounded-xl object-cover ring-1 ring-brand-900/10 dark:ring-gold-400/25 shrink-0"
+                />
+                <KitchenClockReadout
+                  isLarge={isLarge}
+                  householdName={household?.name}
+                  autoNightActiveNow={autoNightActiveNow}
+                />
+                <span className="hidden sm:inline text-stone-300 dark:text-stone-600" aria-hidden="true">
+                  |
+                </span>
+                <span
+                  className={`hidden sm:inline font-display font-bold text-stone-800 dark:text-stone-100 truncate ${
+                    isLarge ? 'text-lg' : 'text-base'
+                  }`}
+                >
+                  {SECTION_TITLES[activeSection]}
+                </span>
+              </div>
+
+              {/* Right controls: + Add popover, Display controls popover, Exit */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Quick Add Menu (ZERO scanning options) */}
+                <div ref={addMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setControlsOpen(false);
+                      setAddMenuOpen((o) => !o);
+                    }}
+                    aria-expanded={addMenuOpen}
+                    aria-haspopup="menu"
+                    className="min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-300 dark:text-brand-950 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4 text-gold-400 dark:text-brand-950 shrink-0" />
+                    <span>Add</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                        addMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {addMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Quick add options"
+                      className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-xl py-1.5 z-50"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onAddEvent({ date: defaultAddDate, category: defaultAddCategory });
+                        }}
+                        className="w-full min-h-[48px] px-3.5 py-2 text-left hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center gap-3 transition-colors"
+                      >
+                        <CalendarPlus className="w-4.5 h-4.5 text-brand-700 dark:text-gold-400 shrink-0" />
+                        <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                          New event
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onAddReminder({ date: defaultAddDate, topic: defaultAddTopic });
+                        }}
+                        className="w-full min-h-[48px] px-3.5 py-2 text-left hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center gap-3 transition-colors"
+                      >
+                        <BellPlus className="w-4.5 h-4.5 text-gold-600 dark:text-gold-400 shrink-0" />
+                        <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                          New reminder
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          onAddEvent({ date: todayISO, category: 'birthday' });
+                        }}
+                        className="w-full min-h-[48px] px-3.5 py-2 text-left hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center gap-3 transition-colors"
+                      >
+                        <Cake className="w-4.5 h-4.5 text-fuchsia-600 dark:text-fuchsia-400 shrink-0" />
+                        <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                          Add birthday
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Display Controls Popover */}
+                <div ref={controlsRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setControlsOpen((o) => !o);
+                    }}
+                    aria-expanded={controlsOpen}
+                    aria-haspopup="dialog"
+                    aria-label="Display settings"
+                    className={`min-h-[42px] px-2.5 sm:px-3 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      controlsOpen
+                        ? 'bg-gold-100 dark:bg-gold-400/20 border-gold-400/70 text-brand-900 dark:text-gold-300'
+                        : 'bg-white dark:bg-[#152036] border-[#DAD1BA] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                    <span className="hidden lg:inline">Display</span>
+                  </button>
+
+                  {controlsOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Display controls"
+                      className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl shadow-xl p-3.5 z-50 space-y-3"
+                    >
+                      {/* Device Preset Switcher */}
+                      <div>
+                        <p className="text-xs font-semibold text-stone-500 dark:text-stone-400 mb-1.5">
+                          Screen preset
+                        </p>
+                        <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4EFE0] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPreset('show8')}
+                            aria-pressed={isShow8}
+                            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                              isShow8
+                                ? 'bg-white dark:bg-gold-400 text-brand-900 dark:text-brand-950 shadow-xs'
+                                : 'text-stone-600 dark:text-stone-300'
+                            }`}
+                          >
+                            Show 8
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPreset('tablet')}
+                            aria-pressed={!isShow8}
+                            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                              !isShow8
+                                ? 'bg-white dark:bg-gold-400 text-brand-900 dark:text-brand-950 shadow-xs'
+                                : 'text-stone-600 dark:text-stone-300'
+                            }`}
+                          >
+                            Tablet
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="border-t border-[#ECE6D6] dark:border-[#223250] pt-2 space-y-1">
+                        <button
+                          type="button"
+                          onClick={handleToggleScale}
+                          className="w-full min-h-[44px] px-2.5 rounded-xl hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center justify-between text-sm transition-colors"
+                        >
+                          <span className="flex items-center gap-2.5 font-medium text-stone-800 dark:text-stone-100">
+                            <Type className="w-4 h-4 text-stone-500" />
+                            Text size
+                          </span>
+                          <span className="text-xs font-semibold text-brand-700 dark:text-gold-400">
+                            {isLarge ? 'Large' : 'Normal'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoNight}
+                          className="w-full min-h-[44px] px-2.5 rounded-xl hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center justify-between text-sm transition-colors"
+                        >
+                          <span className="flex items-center gap-2.5 font-medium text-stone-800 dark:text-stone-100">
+                            {effectiveDark ? (
+                              <Moon className="w-4 h-4 text-gold-400" />
+                            ) : (
+                              <Sun className="w-4 h-4 text-stone-500" />
+                            )}
+                            Auto night (21–07)
+                          </span>
+                          <span className="text-xs font-semibold text-brand-700 dark:text-gold-400">
+                            {autoNight ? 'On' : 'Off'}
+                          </span>
+                        </button>
+
+                        {wakeLockSupported && (
+                          <button
+                            type="button"
+                            onClick={handleToggleWakeLock}
+                            className="w-full min-h-[44px] px-2.5 rounded-xl hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center justify-between text-sm transition-colors"
+                          >
+                            <span className="flex items-center gap-2.5 font-medium text-stone-800 dark:text-stone-100">
+                              {wakeLockWanted ? (
+                                <Eye className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <EyeOff className="w-4 h-4 text-stone-500" />
+                              )}
+                              Keep screen awake
+                            </span>
+                            <span className="text-xs font-semibold text-brand-700 dark:text-gold-400">
+                              {wakeLockWanted ? (wakeLockActive ? 'Active' : 'On') : 'Off'}
+                            </span>
+                          </button>
+                        )}
+
+                        {fullscreenSupported && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setControlsOpen(false);
+                              void handleToggleFullscreen();
+                            }}
+                            className="w-full min-h-[44px] px-2.5 rounded-xl hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center justify-between text-sm transition-colors"
+                          >
+                            <span className="flex items-center gap-2.5 font-medium text-stone-800 dark:text-stone-100">
+                              {isFullscreen ? (
+                                <Minimize2 className="w-4 h-4 text-stone-500" />
+                              ) : (
+                                <Maximize2 className="w-4 h-4 text-stone-500" />
+                              )}
+                              {isFullscreen ? 'Exit full screen' : 'Full screen'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => void handleToggleFullscreen()}
-                  aria-pressed={isFullscreen}
-                  title={isFullscreen ? 'Exit full screen' : 'Full screen (hides browser bar)'}
-                  className="min-h-[42px] min-w-[42px] px-2.5 rounded-xl border bg-white dark:bg-[#152036] border-[#DAD1BA] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  onClick={handleExit}
+                  aria-label="Exit kitchen display"
+                  className="min-h-[42px] px-2.5 sm:px-3 rounded-xl border border-[#DAD1BA] dark:border-[#283A5C] bg-white dark:bg-[#152036] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
-                  {isFullscreen ? (
-                    <Minimize2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className="hidden xl:inline">
-                    {isFullscreen ? 'Exit full' : 'Full screen'}
-                  </span>
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Exit</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() =>
-                  onAddEvent({ date: boardTab === 'month' ? selectedMonthDay : todayISO })
-                }
-                aria-label="Add event"
-                className="min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-300 dark:text-brand-950 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4 text-gold-400 dark:text-brand-950 shrink-0" />
-                <span className="hidden sm:inline">Add</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExit}
-                aria-label="Exit kitchen display"
-                className="min-h-[42px] px-2.5 sm:px-3 rounded-xl border border-[#DAD1BA] dark:border-[#283A5C] bg-white dark:bg-[#152036] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <ArrowLeft className="w-4 h-4 shrink-0" />
-                <span className="hidden md:inline">Exit</span>
-              </button>
+              </div>
             </div>
-          </div>
-        </header>
+          </header>
 
-        {/* Main display stage */}
-        <main className="flex-1 min-h-0 px-safe pt-3 sm:pt-4 pb-[max(0.75rem,var(--safe-bottom))] sm:pb-[max(1rem,var(--safe-bottom))] flex flex-col">
-          {boardTab === 'today' ? (
-            <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4">
-              {/* LEFT COLUMN: Today's Schedule + Due & Overdue Reminders */}
-              <div className="md:col-span-7 min-h-0 flex flex-col gap-3.5 sm:gap-4 md:overflow-y-auto pr-0.5">
+          {/* Main display stage */}
+          <main className="flex-1 min-h-0 px-safe pt-3 sm:pt-4 pb-[calc(4.75rem+var(--safe-bottom))] md:pb-[max(1rem,var(--safe-bottom))] flex flex-col">
+            {activeSection === 'today' ? (
+              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4">
+                {/* LEFT COLUMN: Today's Schedule + Due & Overdue Reminders */}
+                <div className="md:col-span-7 min-h-0 flex flex-col gap-3.5 sm:gap-4 md:overflow-y-auto pr-0.5">
                 {/* Today's schedule card */}
                 <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shrink-0">
                   <div className="px-4 sm:px-5 py-3 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2 bg-[#FDFBF5]/80 dark:bg-[#111A2B]/80">
@@ -942,7 +1431,7 @@ export function KitchenDisplayView({
                           <button
                             key={occ.occurrenceKey}
                             type="button"
-                            onClick={() => onEditEvent(occ.event)}
+                            onClick={() => routeOccurrenceToTab(occ, todayISO)}
                             className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl text-left font-medium flex items-center justify-between gap-2 hover:opacity-90 transition-opacity ${cat.bandClass} ${
                               isLarge ? 'text-base' : 'text-sm'
                             }`}
@@ -957,7 +1446,7 @@ export function KitchenDisplayView({
                             </span>
                             <span className="text-xs opacity-80 shrink-0 tabular-nums">
                               {occ.startDate === occ.endDate
-                                ? cat.shortLabel
+                                ? formatSchoolBreakLabel(occ)
                                 : formatDateRange(occ.startDate, occ.endDate)}
                             </span>
                           </button>
@@ -1019,9 +1508,17 @@ export function KitchenDisplayView({
                           </div>
                         ))}
                       {todayExtras.ingredients.map((entry) => (
-                        <div
+                        <button
                           key={`${entry.timetableId}-${entry.lessonId}`}
-                          className="px-3.5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/30 text-amber-950 dark:text-amber-100"
+                          type="button"
+                          onClick={() =>
+                            navigateDisplaySection('school', {
+                              dateISO: todayISO,
+                              childId: entry.childId,
+                              lessonId: entry.lessonId,
+                            })
+                          }
+                          className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-950/50 text-amber-950 dark:text-amber-100 transition-colors"
                         >
                           <div
                             className={`font-semibold flex items-center gap-2.5 ${
@@ -1067,7 +1564,7 @@ export function KitchenDisplayView({
                               {entry.rawText || 'Ingredients needed — see school timetable'}
                             </p>
                           )}
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1097,6 +1594,7 @@ export function KitchenDisplayView({
                         const isBirthday = occ.event.category === 'birthday';
                         const isDayOff = isWorkRotaDayOff(occ.event);
                         const isStarred = isWorkRotaStarred(occ.event);
+                        const binKind = getBinCollectionKind(occ.event);
                         const hasResolvedMembers = occ.event.memberIds.some((id) => profileMap.has(id));
                         const primaryPerson =
                           occ.event.memberIds.length > 0
@@ -1111,7 +1609,7 @@ export function KitchenDisplayView({
                           <li key={occ.occurrenceKey}>
                             <button
                               type="button"
-                              onClick={() => onEditEvent(occ.event)}
+                              onClick={() => routeOccurrenceToTab(occ, todayISO)}
                               className={`w-full min-h-[54px] px-4 sm:px-5 py-3 text-left flex items-start gap-3.5 hover:bg-[#FDFBF5] dark:hover:bg-[#1C2A45] transition-colors ${
                                 isDayOff ? 'opacity-75' : ''
                               }`}
@@ -1140,7 +1638,16 @@ export function KitchenDisplayView({
 
                               {/* Leading Avatar or Category Marker */}
                               <div className="shrink-0 flex items-center">
-                                {hasResolvedMembers ? (
+                                {binKind ? (
+                                  <Trash2
+                                    className={`${isLarge ? 'w-5 h-5' : 'w-4 h-4'} ${
+                                      binKind === 'all_bins'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
+                                    }`}
+                                    aria-label={formatBinCollectionTitle(binKind)}
+                                  />
+                                ) : hasResolvedMembers ? (
                                   <MemberAvatarStack
                                     memberIds={occ.event.memberIds}
                                     profileMap={profileMap}
@@ -1217,6 +1724,224 @@ export function KitchenDisplayView({
                     </ul>
                   )}
                 </section>
+
+                {/* Collapsible Today's school lessons (My Day parity) */}
+                {todayTimetableGroups.length > 0 && (
+                  <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shrink-0">
+                    <div className="px-4 sm:px-5 py-2.5 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2 bg-[#FDFBF5]/80 dark:bg-[#111A2B]/80">
+                      <button
+                        type="button"
+                        onClick={toggleLessonsOpen}
+                        aria-expanded={lessonsOpen}
+                        className="min-h-[38px] flex items-center gap-2 min-w-0 text-left group"
+                      >
+                        <h2
+                          className={`font-display font-bold text-brand-900 dark:text-white truncate ${
+                            isLarge ? 'text-lg' : 'text-base'
+                          }`}
+                        >
+                          Today's lessons
+                        </h2>
+                        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-stone-500 dark:text-stone-400 group-hover:text-stone-800 dark:group-hover:text-stone-200 shrink-0">
+                          {lessonsOpen ? (
+                            <>
+                              Hide
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              Show
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigateDisplaySection('school', { dateISO: todayISO })}
+                        className="min-h-[38px] px-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-gold-400 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        School tab
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {!lessonsOpen ? (
+                      <button
+                        type="button"
+                        onClick={toggleLessonsOpen}
+                        className="w-full text-left divide-y divide-[#ECE6D6] dark:divide-[#223250] hover:bg-[#FAF7EE]/60 dark:hover:bg-[#1A2742]/50 transition-colors"
+                      >
+                        {todayTimetableGroups.map((group) => (
+                          <div
+                            key={group.timetable.id}
+                            className="px-4 sm:px-5 py-2.5 flex items-center gap-3"
+                          >
+                            <MemberAvatar
+                              profile={group.profile}
+                              name={group.childName}
+                              size={isLarge ? 'md' : 'sm'}
+                              ariaHidden
+                            />
+                            <div
+                              className={`min-w-0 flex-1 leading-relaxed ${
+                                isLarge ? 'text-sm' : 'text-xs'
+                              } ${group.dayOff ? 'opacity-60 text-slate-400' : ''}`}
+                            >
+                              <span
+                                className={
+                                  group.dayOff
+                                    ? 'font-semibold text-slate-400'
+                                    : 'font-semibold text-stone-900 dark:text-stone-100'
+                                }
+                              >
+                                {group.childName}
+                              </span>
+                              {!group.dayOff && group.timetable.rotation === 'two_week' && (
+                                <span className="text-stone-400 dark:text-stone-500">
+                                  {' · '}
+                                  {formatWeekLabel(group.weekCode, group.timetable.weekStyle, true)}
+                                </span>
+                              )}
+                              <span className="text-stone-300 dark:text-stone-600 mx-1.5">—</span>
+                              {group.dayOff ? (
+                                <span className="text-slate-400">
+                                  No lessons - {group.dayOff.title}
+                                </span>
+                              ) : (
+                                <span className="text-stone-600 dark:text-stone-300">
+                                  {group.lessons.map((lsn, idx) => {
+                                    const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
+                                    const roomLabel = formatRoomLabel(lsn.room, true);
+                                    return (
+                                      <React.Fragment key={lsn.id}>
+                                        {idx > 0 && ' · '}
+                                        <span>{lsn.subject}</span>
+                                        {roomLabel && (
+                                          <span className="text-stone-400 dark:text-stone-500">
+                                            {' '}
+                                            ({roomLabel})
+                                          </span>
+                                        )}
+                                        {kit && (
+                                          <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                            {' '}
+                                            · {kit.label}
+                                          </span>
+                                        )}
+                                      </React.Fragment>
+                                    );
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </button>
+                    ) : (
+                      <div className="divide-y divide-[#E6DFCC] dark:divide-[#283A5C]">
+                        {todayTimetableGroups.map((group) => (
+                          <div
+                            key={group.timetable.id}
+                            className={group.dayOff ? 'opacity-60 text-slate-400' : ''}
+                          >
+                            <div
+                              className={`px-4 sm:px-5 py-2 bg-[#FAF7EE]/80 dark:bg-[#111A2B]/70 flex items-center gap-2.5 ${
+                                isLarge ? 'text-sm' : 'text-xs'
+                              }`}
+                            >
+                              <MemberAvatar
+                                profile={group.profile}
+                                name={group.childName}
+                                size="sm"
+                                ariaHidden
+                              />
+                              <span
+                                className={
+                                  group.dayOff
+                                    ? 'font-semibold text-slate-400'
+                                    : 'font-semibold text-stone-900 dark:text-stone-100'
+                                }
+                              >
+                                {group.childName}
+                              </span>
+                              {(group.timetable.label || group.timetable.rotation === 'two_week') && (
+                                <span
+                                  className={`${
+                                    group.dayOff
+                                      ? 'text-slate-400'
+                                      : 'text-stone-500 dark:text-stone-400'
+                                  } truncate`}
+                                >
+                                  {'· '}
+                                  {[
+                                    group.timetable.label,
+                                    group.timetable.rotation === 'two_week'
+                                      ? formatWeekLabel(group.weekCode, group.timetable.weekStyle)
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                            {group.dayOff ? (
+                              <div className="px-4 sm:px-5 py-3 text-xs sm:text-sm text-slate-400">
+                                No lessons - {group.dayOff.title}
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+                                {group.lessons.map((lsn) => {
+                                  const timeRange = formatLessonTimeRange(lsn);
+                                  const roomLabel = formatRoomLabel(lsn.room);
+                                  const kit = detectPracticalKitCue(lsn.subject, lsn.kind);
+                                  return (
+                                    <button
+                                      key={lsn.id}
+                                      type="button"
+                                      onClick={() =>
+                                        navigateDisplaySection('school', {
+                                          childId: group.timetable.childId,
+                                          lessonId: lsn.id,
+                                          dateISO: todayISO,
+                                        })
+                                      }
+                                      className={`w-full min-h-[44px] text-left px-4 sm:px-5 py-2 flex items-baseline gap-3 hover:bg-[#FAF7EE]/60 dark:hover:bg-[#1A2742]/50 transition-colors group ${
+                                        isLarge ? 'text-sm' : 'text-xs'
+                                      }`}
+                                    >
+                                      <span className="w-[78px] shrink-0 text-stone-500 dark:text-stone-400 tabular-nums">
+                                        {timeRange || lsn.period || '—'}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <span className="font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400">
+                                          {lsn.subject}
+                                        </span>
+                                        {roomLabel && (
+                                          <span className="font-medium text-stone-600 dark:text-stone-300">
+                                            {' · '}
+                                            {roomLabel}
+                                          </span>
+                                        )}
+                                        {kit && (
+                                          <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                            {' · '}
+                                            {kit.label}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
 
                 {/* Today's due & overdue reminders */}
                 <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shrink-0">
@@ -1338,20 +2063,31 @@ export function KitchenDisplayView({
 
               {/* RIGHT COLUMN: Next 7 Days + Pinned Checklist */}
               <div className="md:col-span-5 min-h-0 flex flex-col gap-3.5 sm:gap-4 md:overflow-y-auto pr-0.5">
-                {/* Next 7 Days */}
+                {/* Next 7 Days — Date-Anchored Agenda View */}
                 <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shrink-0">
                   <div className="px-4 sm:px-5 py-3 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2 bg-[#FDFBF5]/80 dark:bg-[#111A2B]/80">
-                    <h2
-                      className={`font-display font-bold text-brand-900 dark:text-white flex items-center gap-2 ${
-                        isLarge ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
-                      }`}
+                    <div className="min-w-0">
+                      <h2
+                        className={`font-display font-bold text-brand-900 dark:text-white flex items-center gap-2 ${
+                          isLarge ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
+                        }`}
+                      >
+                        <Clock className="w-4 h-4 text-gold-600 dark:text-gold-400 shrink-0" />
+                        Due in the next 7 days
+                      </h2>
+                      <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                        {next7DaysRangeLabel} · {next7DaysTotalItems}{' '}
+                        {next7DaysTotalItems === 1 ? 'item' : 'items'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateDisplaySection('month')}
+                      className="min-h-[38px] px-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-gold-400 hover:underline whitespace-nowrap shrink-0"
                     >
-                      <Clock className="w-4 h-4 text-gold-600 dark:text-gold-400 shrink-0" />
-                      Next 7 days
-                    </h2>
-                    <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                      {next7Days.length} {next7Days.length === 1 ? 'day' : 'days'}
-                    </span>
+                      Month
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
 
                   {next7Days.length === 0 ? (
@@ -1365,244 +2101,363 @@ export function KitchenDisplayView({
                   ) : (
                     <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
                       {next7Days.map((group) => (
-                        <div key={group.iso} className="px-4 sm:px-5 py-2.5 space-y-1.5">
-                          <p
-                            className={`font-display font-bold text-brand-800 dark:text-gold-400 tabular-nums ${
-                              isLarge ? 'text-sm' : 'text-xs'
-                            }`}
-                          >
-                            {group.label}
-                          </p>
-                          <div className="space-y-1">
+                        <div
+                          key={group.iso}
+                          className="px-4 sm:px-5 py-3 flex items-start gap-3 sm:gap-3.5"
+                        >
+                          {/* Left Column: Day & Date */}
+                          <div className="w-14 shrink-0 pt-0.5">
+                            <span
+                              className={`block font-semibold text-stone-900 dark:text-stone-100 ${
+                                isLarge ? 'text-sm' : 'text-xs'
+                              }`}
+                            >
+                              {group.weekday}
+                            </span>
+                            <span className="block text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                              {group.dayMonth}
+                            </span>
+                          </div>
+
+                          {/* Right Column: Agenda Timeline items */}
+                          <div className="min-w-0 flex-1 space-y-2.5">
                             {group.officialBankHol && (
-                              <div
-                                className={`px-2.5 py-1 rounded-lg font-medium ${CATEGORY_MAP.bank_holiday.bandClass} ${
-                                  isLarge ? 'text-sm' : 'text-xs'
-                                }`}
-                              >
-                                {group.officialBankHol} · Bank holiday
-                              </div>
-                            )}
-                            {group.occs.map((occ) => {
-                              const cat = CATEGORY_MAP[occ.event.category] || CATEGORY_MAP.other;
-                              const isBirthday = occ.event.category === 'birthday';
-                              const isHol = HOLIDAY_CATS.has(occ.event.category);
-                              const isDayOff = isWorkRotaDayOff(occ.event);
-                              const isStarred = isWorkRotaStarred(occ.event);
-                              const hasResolvedMembers = occ.event.memberIds.some((id) =>
-                                profileMap.has(id)
-                              );
-                              const primaryPerson =
-                                occ.event.memberIds.length > 0
-                                  ? profileMap.get(occ.event.memberIds[0])?.name
-                                  : undefined;
-                              const title = isWorkRotaEvent(occ.event)
-                                ? formatWorkRotaDisplayTitle(occ.event, primaryPerson, {
-                                    includePerson: !hasResolvedMembers,
-                                  })
-                                : getEventTitle(occ.event);
-                              if (isHol) {
-                                return (
-                                  <button
-                                    key={occ.occurrenceKey}
-                                    type="button"
-                                    onClick={() => onEditEvent(occ.event)}
-                                    className={`w-full px-2.5 py-1.5 rounded-lg text-left font-medium hover:opacity-90 transition-opacity flex items-center justify-between gap-2 ${cat.bandClass} ${
-                                      isLarge ? 'text-sm' : 'text-xs'
+                              <div className="flex items-stretch gap-2.5 min-w-0">
+                                <span
+                                  aria-hidden="true"
+                                  className="w-1 rounded-full self-stretch shrink-0 bg-amber-500 dark:bg-amber-400"
+                                />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <span
+                                    className={`block font-medium text-stone-900 dark:text-stone-100 truncate ${
+                                      isLarge ? 'text-base' : 'text-sm'
                                     }`}
                                   >
-                                    <span className="truncate">{title}</span>
-                                    <MemberAvatarStack
-                                      memberIds={occ.event.memberIds}
-                                      profileMap={profileMap}
-                                      size="xs"
-                                    />
-                                  </button>
-                                );
-                              }
+                                    {group.officialBankHol}
+                                  </span>
+                                  <span className="block text-xs text-stone-500 dark:text-stone-400">
+                                    Bank holiday
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {group.occs.map((occ) => {
+                              const ev = occ.event;
+                              const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
+                              const isBirthday = ev.category === 'birthday';
+                              const isHol = HOLIDAY_CATS.has(ev.category);
+                              const isDayOff = isWorkRotaDayOff(ev);
+                              const isStarred = isWorkRotaStarred(ev);
+                              const binKind = getBinCollectionKind(ev);
+                              const primaryPerson =
+                                ev.memberIds.length > 0
+                                  ? profileMap.get(ev.memberIds[0])?.name?.split(/\s+/)[0]
+                                  : undefined;
+                              const titleBase = isWorkRotaEvent(ev)
+                                ? formatWorkRotaDisplayTitle(ev, primaryPerson, {
+                                    includePerson: true,
+                                  })
+                                : getEventTitle(ev);
+                              const displayTitle =
+                                primaryPerson &&
+                                !isHol &&
+                                !titleBase.startsWith(primaryPerson)
+                                  ? `${primaryPerson} · ${titleBase}`
+                                  : titleBase;
+                              const subLabel = isHol
+                                ? formatSchoolBreakLabel(occ)
+                                : isDayOff
+                                  ? 'Day off'
+                                  : ev.allDay || !ev.startTime
+                                    ? 'All day'
+                                    : ev.startTime;
+                              const accentBarClass = binKind
+                                ? binKind === 'all_bins'
+                                  ? 'bg-amber-600 dark:bg-amber-400'
+                                  : 'bg-emerald-600 dark:bg-emerald-400'
+                                : isDayOff
+                                  ? 'bg-stone-300 dark:bg-stone-600'
+                                  : cat.dotClass;
+
                               return (
                                 <button
                                   key={occ.occurrenceKey}
                                   type="button"
-                                  onClick={() => onEditEvent(occ.event)}
-                                  className={`w-full min-h-[36px] py-1 px-1.5 -mx-1.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] transition-colors ${
-                                    isLarge ? 'text-base' : 'text-sm'
-                                  }`}
+                                  onClick={() => routeOccurrenceToTab(occ, group.iso)}
+                                  className="w-full min-h-[40px] flex items-stretch gap-2.5 text-left rounded-lg hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] -mx-1.5 px-1.5 py-0.5 transition-colors group"
                                 >
-                                  {hasResolvedMembers ? (
-                                    <MemberAvatarStack
-                                      memberIds={occ.event.memberIds}
-                                      profileMap={profileMap}
-                                      size={isLarge ? 'md' : 'sm'}
-                                      max={2}
-                                    />
-                                  ) : isBirthday ? (
-                                    <Cake className="w-3.5 h-3.5 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
-                                  ) : (
-                                    <span
-                                      className={`w-2 h-2 rounded-full shrink-0 ${
-                                        isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
-                                      }`}
-                                    />
-                                  )}
-                                  {!occ.event.allDay && occ.event.startTime && (
-                                    <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 tabular-nums shrink-0">
-                                      {occ.event.startTime}
-                                    </span>
-                                  )}
                                   <span
-                                    className={`min-w-0 flex-1 flex items-center gap-1.5 ${
-                                      isDayOff
-                                        ? 'text-stone-500 dark:text-stone-400 font-normal'
-                                        : 'text-stone-800 dark:text-stone-100 font-medium'
-                                    }`}
-                                  >
-                                    <span className="truncate">
-                                      {title}
-                                      {isBirthday && occ.turningAge !== null && (
-                                        <span className="font-normal text-fuchsia-700 dark:text-fuchsia-300">
-                                          {' '}
-                                          · {occ.turningAge}
-                                        </span>
+                                    aria-hidden="true"
+                                    className={`w-1 rounded-full self-stretch shrink-0 ${accentBarClass}`}
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {binKind && (
+                                        <Trash2
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            binKind === 'all_bins'
+                                              ? 'text-amber-600 dark:text-amber-400'
+                                              : 'text-emerald-600 dark:text-emerald-400'
+                                          }`}
+                                          aria-hidden="true"
+                                        />
                                       )}
+                                      {isBirthday && !binKind && (
+                                        <Cake className="w-3.5 h-3.5 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
+                                      )}
+                                      <span
+                                        className={`truncate group-hover:text-brand-700 dark:group-hover:text-gold-400 ${
+                                          isDayOff
+                                            ? 'font-normal text-stone-500 dark:text-stone-400'
+                                            : 'font-medium text-stone-900 dark:text-stone-100'
+                                        } ${isLarge ? 'text-base' : 'text-sm'}`}
+                                      >
+                                        {displayTitle}
+                                        {isBirthday && occ.turningAge !== null
+                                          ? ` · ${occ.turningAge}`
+                                          : ''}
+                                      </span>
+                                      {isStarred && (
+                                        <Star
+                                          className="w-3.5 h-3.5 shrink-0 text-amber-500 fill-amber-400"
+                                          aria-label="Updated shift"
+                                        />
+                                      )}
+                                    </div>
+                                    <span className="block text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                                      {subLabel}
                                     </span>
-                                    {isStarred && (
-                                      <Star
-                                        className="w-3 h-3 shrink-0 text-amber-500 fill-amber-400"
-                                        aria-label="Updated shift"
-                                      />
-                                    )}
-                                  </span>
+                                  </div>
                                 </button>
                               );
                             })}
-                            {(() => {
-                              const groupPe = group.groupPe;
-                              return (
-                                <>
-                                  {groupPe.peGroup &&
-                                    (groupPe.peGroup.peReminders.length > 0 ? (
-                                      <button
-                                        type="button"
-                                        disabled={Boolean(togglingRemId)}
-                                        onClick={() =>
-                                          void handleCompletePeGroup(groupPe.peGroup!.peReminders)
-                                        }
-                                        className={`w-full text-left px-2 py-1 rounded-lg bg-emerald-50/90 dark:bg-emerald-950/35 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/55 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200 font-medium flex items-center gap-2 transition-colors disabled:opacity-60 ${
-                                          isLarge ? 'text-sm' : 'text-xs'
+
+                            {group.groupPe.peGroup && (
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (group.groupPe.peGroup?.hasTimetablePe) {
+                                      navigateDisplaySection('school', {
+                                        dateISO: group.iso,
+                                        childId: group.groupPe.peGroup.childIds[0],
+                                      });
+                                    } else {
+                                      navigateDisplaySection('month', { dateISO: group.iso });
+                                    }
+                                  }}
+                                  className="min-h-[40px] flex items-stretch gap-2.5 min-w-0 flex-1 text-left rounded-lg hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] -mx-1.5 px-1.5 py-0.5 transition-colors group"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-1 rounded-full self-stretch shrink-0 bg-sky-600 dark:bg-sky-400"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Shirt className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                      <span
+                                        className={`font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate ${
+                                          isLarge ? 'text-base' : 'text-sm'
                                         }`}
                                       >
-                                        <span className="w-3.5 h-3.5 rounded border border-emerald-700/60 dark:border-emerald-400/70 shrink-0" />
-                                        {groupPe.peGroup.childIds.some((id) => profileMap.has(id)) ? (
-                                          <MemberAvatarStack
-                                            memberIds={groupPe.peGroup.childIds}
-                                            profileMap={profileMap}
-                                            size={isLarge ? 'sm' : 'xs'}
-                                            ringClassName="ring-2 ring-emerald-50 dark:ring-[#152036]"
-                                          />
-                                        ) : (
-                                          <Shirt className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                                        )}
-                                        <span className="truncate" title={groupPe.peGroup.label}>
-                                          {groupPe.peGroup.childIds.length > 0
-                                            ? 'PE kit'
-                                            : groupPe.peGroup.label}
-                                        </span>
-                                      </button>
-                                    ) : (
-                                      <div
-                                        className={`px-2 py-1 rounded-lg bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200 font-medium flex items-center gap-2 ${
-                                          isLarge ? 'text-sm' : 'text-xs'
-                                        }`}
-                                      >
-                                        {groupPe.peGroup.childIds.some((id) => profileMap.has(id)) ? (
-                                          <MemberAvatarStack
-                                            memberIds={groupPe.peGroup.childIds}
-                                            profileMap={profileMap}
-                                            size={isLarge ? 'sm' : 'xs'}
-                                            ringClassName="ring-2 ring-emerald-50 dark:ring-[#152036]"
-                                          />
-                                        ) : (
-                                          <Shirt className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                                        )}
-                                        <span className="truncate" title={groupPe.peGroup.label}>
-                                          {groupPe.peGroup.childIds.length > 0
-                                            ? 'PE kit'
-                                            : groupPe.peGroup.label}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  {group.extras.ingredients.map((entry) => (
-                                    <div
-                                      key={`${entry.timetableId}-${entry.lessonId}`}
-                                      className={`px-2 py-1 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-amber-950 dark:text-amber-100 flex items-center gap-1.5 ${
-                                        isLarge ? 'text-sm' : 'text-xs'
-                                      }`}
-                                    >
-                                      <MemberAvatar
-                                        profile={profileMap.get(entry.childId)}
-                                        name={entry.childName}
-                                        size={isLarge ? 'sm' : 'xs'}
-                                        ariaHidden={false}
-                                        title={entry.childName}
-                                      />
-                                      <span className="min-w-0 truncate" title={`Ingredients · ${entry.childName}`}>
-                                        <span className="font-semibold">
-                                          {profileMap.has(entry.childId)
-                                            ? 'Ingredients'
-                                            : `Ingredients · ${entry.childName}`}
-                                        </span>
-                                        {entry.items.length > 0
-                                          ? ` · ${entry.items.slice(0, 3).join(', ')}${entry.items.length > 3 ? ` +${entry.items.length - 3}` : ''}`
-                                          : entry.rawText
-                                            ? ` · ${entry.rawText}`
-                                            : ''}
+                                        {group.groupPe.peGroup.childIds.length > 0
+                                          ? `PE kit · ${group.groupPe.peGroup.childIds
+                                              .map((id) => profileMap.get(id)?.name?.split(/\s+/)[0])
+                                              .filter(Boolean)
+                                              .join(', ')
+                                              .replace(/,([^,]*)$/, ' &$1')}`
+                                          : group.groupPe.peGroup.label}
                                       </span>
                                     </div>
-                                  ))}
-                                  {groupPe.otherReminders.map((rem) => {
-                                    const dayOff = schoolDayOffByRemId.get(rem.id) ?? null;
-                                    const hasMembers = rem.memberIds.some((id) => profileMap.has(id));
-                                    return (
-                                      <button
-                                        key={rem.id}
-                                        type="button"
-                                        disabled={togglingRemId === rem.id}
-                                        onClick={() => void handleCheckReminder(rem)}
-                                        className={`w-full min-h-[36px] py-1 px-1.5 -mx-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] transition-colors text-stone-700 dark:text-stone-300 ${
-                                          isLarge ? 'text-sm' : 'text-xs sm:text-sm'
+                                    <span className="block text-xs text-stone-500 dark:text-stone-400">
+                                      School
+                                    </span>
+                                  </div>
+                                </button>
+                                {group.groupPe.peGroup.peReminders.length > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(togglingRemId)}
+                                    onClick={() =>
+                                      void handleCompletePeGroup(group.groupPe.peGroup!.peReminders)
+                                    }
+                                    aria-label={`Mark "${group.groupPe.peGroup.label}" complete`}
+                                    className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] shrink-0 disabled:opacity-60"
+                                  >
+                                    <span className="w-4 h-4 rounded border-2 border-emerald-700/60 dark:border-emerald-400/70" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {group.extras.ingredients.map((entry) => {
+                              const ingSummary =
+                                entry.items.length > 0
+                                  ? `Ingredients · ${entry.items.slice(0, 2).join(', ')}${entry.items.length > 2 ? '…' : ''}`
+                                  : 'Ingredients';
+                              return (
+                                <button
+                                  key={`${entry.timetableId}-${entry.lessonId}`}
+                                  type="button"
+                                  onClick={() =>
+                                    navigateDisplaySection('school', {
+                                      dateISO: group.iso,
+                                      childId: entry.childId,
+                                      lessonId: entry.lessonId,
+                                    })
+                                  }
+                                  className="w-full min-h-[40px] flex items-stretch gap-2.5 text-left rounded-lg hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] -mx-1.5 px-1.5 py-0.5 transition-colors group"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-1 rounded-full self-stretch shrink-0 bg-emerald-600 dark:bg-emerald-400"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <ChefHat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                      <span
+                                        className={`font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate ${
+                                          isLarge ? 'text-base' : 'text-sm'
                                         }`}
                                       >
-                                        <span className="w-4 h-4 rounded border border-gold-600/60 dark:border-gold-400/60 shrink-0" />
-                                        {hasMembers ? (
-                                          <MemberAvatarStack
-                                            memberIds={rem.memberIds}
-                                            profileMap={profileMap}
-                                            size={isLarge ? 'sm' : 'xs'}
-                                          />
-                                        ) : rem.topic === 'pet' ? (
-                                          <PawPrint className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
-                                        ) : null}
-                                        <span className="min-w-0 flex-1 flex items-center gap-1.5">
-                                          <span className="truncate">{rem.title}</span>
-                                          {dayOff && (
-                                            <span className="text-amber-800 dark:text-amber-300 shrink-0">
-                                              · Off school
-                                            </span>
-                                          )}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </>
+                                        {ingSummary}
+                                      </span>
+                                    </div>
+                                    <span className="block text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                                      {entry.startTime || 'School'}
+                                    </span>
+                                  </div>
+                                </button>
                               );
-                            })()}
+                            })}
+
+                            {group.groupPe.otherReminders.map((rem) => {
+                              const dayOff = schoolDayOffByRemId.get(rem.id) ?? null;
+                              const assignedNames = rem.memberIds
+                                .map((id) => profileMap.get(id)?.name?.split(/\s+/)[0])
+                                .filter(Boolean)
+                                .join(', ');
+                              const busy = togglingRemId === rem.id;
+                              return (
+                                <div key={rem.id} className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      navigateDisplaySection('month', { dateISO: group.iso })
+                                    }
+                                    className="min-h-[40px] flex items-stretch gap-2.5 min-w-0 flex-1 text-left rounded-lg hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] -mx-1.5 px-1.5 py-0.5 transition-colors group"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-1 rounded-full self-stretch shrink-0 bg-amber-500 dark:bg-amber-400"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <span
+                                        className={`block font-medium text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate ${
+                                          isLarge ? 'text-base' : 'text-sm'
+                                        }`}
+                                      >
+                                        {assignedNames ? `${assignedNames} · ${rem.title}` : rem.title}
+                                      </span>
+                                      <span className="block text-xs text-stone-500 dark:text-stone-400">
+                                        {dayOff ? `Off school · ${dayOff.title}` : 'All day'}
+                                      </span>
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleCheckReminder(rem)}
+                                    aria-label={`Mark "${rem.title}" complete`}
+                                    className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-[#F4EFE0] dark:hover:bg-[#1C2A45] shrink-0 disabled:opacity-60"
+                                  >
+                                    <span
+                                      className={`w-4 h-4 rounded border-2 flex items-center justify-center ${
+                                        busy
+                                          ? 'bg-gold-400 border-gold-400 text-brand-950'
+                                          : 'border-gold-600/60 dark:border-gold-400/60'
+                                      }`}
+                                    >
+                                      {busy && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
                 </section>
+
+                {/* Concise Next hospital visit card (no letter links in Display mode) */}
+                {nextHealth && (
+                  <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shrink-0">
+                    <div className="px-4 sm:px-5 py-2.5 border-b border-[#ECE6D6] dark:border-[#223250] flex items-center justify-between gap-2 bg-[#FDFBF5]/80 dark:bg-[#111A2B]/80">
+                      <h2
+                        className={`font-display font-bold text-brand-900 dark:text-white flex items-center gap-2 ${
+                          isLarge ? 'text-lg' : 'text-base'
+                        }`}
+                      >
+                        <Stethoscope className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                        Next hospital visit
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => navigateDisplaySection('hospital')}
+                        className="text-xs font-semibold text-brand-700 dark:text-gold-400 hover:underline whitespace-nowrap"
+                      >
+                        Hospital tab
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateDisplaySection('hospital', {
+                          dateISO: nextHealth.startDate,
+                          memberId: nextHealth.event.memberIds[0],
+                          eventId: nextHealth.event.id,
+                        })
+                      }
+                      className="w-full min-h-[58px] px-4 sm:px-5 py-3 text-left flex items-center justify-between gap-3 hover:bg-[#FDFBF5] dark:hover:bg-[#1C2A45] transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p
+                          className={`font-semibold text-stone-900 dark:text-stone-50 truncate ${
+                            isLarge ? 'text-base' : 'text-sm'
+                          }`}
+                        >
+                          {nextHealth.event.title}
+                        </p>
+                        <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums truncate">
+                          {formatShortDate(nextHealth.startDate)}
+                          {!nextHealth.event.allDay && nextHealth.event.startTime
+                            ? ` · ${nextHealth.event.startTime}`
+                            : ''}
+                          {' · '}
+                          {formatCountdown(diffDaysISO(todayISO, nextHealth.startDate))}
+                        </p>
+                        {(nextHealth.event.location || nextHealth.event.clinician) && (
+                          <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                            {[nextHealth.event.location, nextHealth.event.clinician]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      {nextHealth.event.memberIds.length > 0 && (
+                        <MemberAvatarStack
+                          memberIds={nextHealth.event.memberIds}
+                          profileMap={profileMap}
+                          size={isLarge ? 'lg' : 'md'}
+                          max={2}
+                        />
+                      )}
+                    </button>
+                  </section>
+                )}
 
                 {/* Pinned notes / household reminders */}
                 {pinnedReminders.length > 0 && (
@@ -1669,9 +2524,55 @@ export function KitchenDisplayView({
                     </ul>
                   </section>
                 )}
+
+                {/* Upcoming birthdays callout (next 30 days) */}
+                {upcomingBirthdays30d.length > 0 && (
+                  <section className="bg-fuchsia-50/70 dark:bg-fuchsia-950/25 border border-fuchsia-200/80 dark:border-fuchsia-900/60 rounded-2xl overflow-hidden shrink-0">
+                    <div className="px-4 sm:px-5 py-2.5 border-b border-fuchsia-200/60 dark:border-fuchsia-900/50 flex items-center justify-between gap-2">
+                      <h2
+                        className={`font-display font-bold text-fuchsia-900 dark:text-fuchsia-200 flex items-center gap-2 ${
+                          isLarge ? 'text-lg' : 'text-base'
+                        }`}
+                      >
+                        <Cake className="w-4 h-4 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
+                        Upcoming birthdays
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('birthdays')}
+                        className="text-xs font-semibold text-fuchsia-800 dark:text-fuchsia-300 hover:underline whitespace-nowrap"
+                      >
+                        View all
+                      </button>
+                    </div>
+                    <div className="divide-y divide-fuchsia-200/50 dark:divide-fuchsia-900/40">
+                      {upcomingBirthdays30d.slice(0, 3).map(({ event, occ, title }) => (
+                        <button
+                          key={event.id}
+                          type="button"
+                          onClick={() =>
+                            navigateDisplaySection('birthdays', {
+                              dateISO: occ.nextDate,
+                              eventId: event.id,
+                            })
+                          }
+                          className="w-full min-h-[46px] px-4 sm:px-5 py-2 text-left flex items-center justify-between gap-2 hover:bg-fuchsia-100/50 dark:hover:bg-fuchsia-950/45 transition-colors"
+                        >
+                          <span className={`font-medium text-stone-900 dark:text-stone-50 truncate ${isLarge ? 'text-base' : 'text-sm'}`}>
+                            {title}
+                            {occ.turningAge !== null ? ` · Turns ${occ.turningAge}` : ''}
+                          </span>
+                          <span className="text-xs font-semibold text-fuchsia-800 dark:text-fuchsia-300 tabular-nums shrink-0">
+                            {occ.daysAway === 0 ? 'Today!' : formatCountdown(occ.daysAway)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </div>
             </div>
-          ) : (
+          ) : activeSection === 'month' ? (
             /* MONTH BOARD VIEW */
             <div className="flex-1 min-h-0 flex flex-col gap-3">
               {/* Month navigation bar */}
@@ -1797,15 +2698,29 @@ export function KitchenDisplayView({
                                   : CATEGORY_MAP.bank_holiday.bandClass
                               }`}
                             >
-                              {holOcc ? holOcc.event.title : bankHol}
+                              {holOcc ? formatSchoolBreakLabel(holOcc) : bankHol}
                             </span>
                           )}
 
                           {/* Mobile dot indicators */}
                           {(regularOccs.length > 0 || cellOtherRems.length > 0 || cellPe.peGroup) && (
                             <div className="sm:hidden flex flex-wrap items-center gap-0.5 pt-0.5">
-                              {regularOccs.slice(0, 3).map((o) =>
-                                o.event.category === 'birthday' ? (
+                              {regularOccs.slice(0, 3).map((o) => {
+                                const binKind = getBinCollectionKind(o.event);
+                                if (binKind) {
+                                  return (
+                                    <Trash2
+                                      key={o.occurrenceKey}
+                                      className={`w-3 h-3 ${
+                                        binKind === 'all_bins'
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-emerald-600 dark:text-emerald-400'
+                                      }`}
+                                      aria-label={formatBinCollectionTitle(binKind)}
+                                    />
+                                  );
+                                }
+                                return o.event.category === 'birthday' ? (
                                   <Cake
                                     key={o.occurrenceKey}
                                     className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400"
@@ -1819,8 +2734,8 @@ export function KitchenDisplayView({
                                         : CATEGORY_MAP[o.event.category]?.dotClass || 'bg-stone-400'
                                     }`}
                                   />
-                                )
-                              )}
+                                );
+                              })}
                               {cellOtherRems.slice(0, Math.max(0, 3 - regularOccs.length)).map((r) => (
                                 <span
                                   key={r.id}
@@ -1843,6 +2758,7 @@ export function KitchenDisplayView({
                               const isBirthday = o.event.category === 'birthday';
                               const isDayOff = isWorkRotaDayOff(o.event);
                               const isStarred = isWorkRotaStarred(o.event);
+                              const binKind = getBinCollectionKind(o.event);
                               const cat = CATEGORY_MAP[o.event.category] || CATEGORY_MAP.other;
                               return (
                                 <div
@@ -1853,7 +2769,16 @@ export function KitchenDisplayView({
                                       : 'text-stone-800 dark:text-stone-100'
                                   } ${isLarge ? 'text-xs' : 'text-[11px]'}`}
                                 >
-                                  {isBirthday ? (
+                                  {binKind ? (
+                                    <Trash2
+                                      className={`w-3 h-3 shrink-0 ${
+                                        binKind === 'all_bins'
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-emerald-600 dark:text-emerald-400'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                  ) : isBirthday ? (
                                     <Cake className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
                                   ) : (
                                     <span
@@ -2042,6 +2967,7 @@ export function KitchenDisplayView({
                           const isBirthday = occ.event.category === 'birthday';
                           const isDayOff = isWorkRotaDayOff(occ.event);
                           const isStarred = isWorkRotaStarred(occ.event);
+                          const binKind = getBinCollectionKind(occ.event);
                           const hasResolvedMembers = occ.event.memberIds.some((id) =>
                             profileMap.has(id)
                           );
@@ -2063,7 +2989,16 @@ export function KitchenDisplayView({
                                 isDayOff ? 'opacity-80' : ''
                               }`}
                             >
-                              {hasResolvedMembers ? (
+                              {binKind ? (
+                                <Trash2
+                                  className={`w-4 h-4 shrink-0 ${
+                                    binKind === 'all_bins'
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-emerald-600 dark:text-emerald-400'
+                                  }`}
+                                  aria-label={formatBinCollectionTitle(binKind)}
+                                />
+                              ) : hasResolvedMembers ? (
                                 <MemberAvatarStack
                                   memberIds={occ.event.memberIds}
                                   profileMap={profileMap}
@@ -2158,8 +3093,95 @@ export function KitchenDisplayView({
                 </aside>
               </div>
             </div>
+          ) : activeSection === 'school' ? (
+            <ErrorBoundary variant="section" scopeLabel="School display" resetKey={activeSection}>
+              <KitchenSchoolPanel
+                todayISO={todayISO}
+                isLarge={isLarge}
+                focusRequest={displayFocus}
+                onAddEvent={onAddEvent}
+                onEditEvent={onEditEvent}
+              />
+            </ErrorBoundary>
+          ) : activeSection === 'work' ? (
+            <ErrorBoundary variant="section" scopeLabel="Work display" resetKey={activeSection}>
+              <KitchenWorkPanel
+                todayISO={todayISO}
+                isLarge={isLarge}
+                focusRequest={displayFocus}
+                onAddEvent={onAddEvent}
+                onEditEvent={onEditEvent}
+              />
+            </ErrorBoundary>
+          ) : activeSection === 'hospital' ? (
+            <ErrorBoundary variant="section" scopeLabel="Hospital display" resetKey={activeSection}>
+              <KitchenHospitalPanel
+                todayISO={todayISO}
+                isLarge={isLarge}
+                focusRequest={displayFocus}
+                onAddEvent={onAddEvent}
+                onEditEvent={onEditEvent}
+              />
+            </ErrorBoundary>
+          ) : activeSection === 'birthdays' ? (
+            <ErrorBoundary variant="section" scopeLabel="Birthdays display" resetKey={activeSection}>
+              <KitchenBirthdaysPanel
+                todayISO={todayISO}
+                isLarge={isLarge}
+                onAddEvent={onAddEvent}
+                onEditEvent={onEditEvent}
+              />
+            </ErrorBoundary>
+          ) : (
+            <ErrorBoundary variant="section" scopeLabel="Reminders display" resetKey={activeSection}>
+              <KitchenRemindersPanel
+                todayISO={todayISO}
+                isLarge={isLarge}
+                onAddReminder={onAddReminder}
+              />
+            </ErrorBoundary>
           )}
-        </main>
+          </main>
+        </div>
+
+        {/* BOTTOM NAVIGATION BAR (portrait tablet / compact screens) */}
+        <nav
+          aria-label="Kitchen display navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FDFBF5]/96 dark:bg-[#111A2B]/96 backdrop-blur-md border-t border-[#E6DFCC] dark:border-[#223250] pb-safe px-safe-inset"
+        >
+          <div className="grid grid-cols-7 h-[60px]">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              const count = item.id === 'reminders' ? dueReminderBadgeCount : 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 px-0.5 min-w-0 min-h-[48px] transition-colors ${
+                    active
+                      ? 'text-brand-900 dark:text-gold-400 font-semibold'
+                      : 'text-stone-500 dark:text-stone-400 font-medium'
+                  }`}
+                >
+                  <span className="relative">
+                    <Icon className="w-[18px] h-[18px] shrink-0" />
+                    {count > 0 && (
+                      <span className="absolute -top-1 -right-2 text-[9px] font-bold tabular-nums text-brand-700 dark:text-gold-400 leading-none">
+                        {count > 9 ? '9+' : count}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[10px] tracking-tight leading-none truncate max-w-full">
+                    {item.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </div>
     </div>
   );

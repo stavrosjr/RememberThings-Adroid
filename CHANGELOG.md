@@ -2,6 +2,30 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.30.0 — 19 Dec 2026 (Feature update)
+
+**My Day parity & smart tab navigation for Show 8 and Tablet**
+
+- Brought phone My Day improvements to Kitchen Display: date-anchored Next 7 days with colour accent bars, school holidays hidden on weekends and Next 7 days (keeping INSET), Bridgend bin/recycling icons with duplicate reminder suppression, collapsible Today's lessons with holiday/INSET dimming, concise Next hospital visit card (all letter links hidden), and tap-to-jump routing straight to the matching Display tab.
+
+## v1.29.0 — 18 Dec 2026 (Feature update)
+
+**Show 8 & Tablet Display modes with scanner-free tabs**
+
+- Upgraded Kitchen Display with separate Echo Show 8 and Tablet presets (`?mode=display&preset=show8` / `preset=tablet`), compact side rail on landscape and bottom nav on portrait, dedicated tabs for Today, Month, School, Work, Hospital, Birthdays, and Reminders, streamlined single-row header with Add and Display controls popovers, and zero scanning triggers (including inside the Event editor when opened from Display mode).
+
+## v1.24.1 — 18 Dec 2026 (Fix & polish)
+
+**Resilient Bridgend bin lookup fallback & clearer offline diagnostics**
+
+- Added automatic GET fallback retry and non-sticky transient client diagnostics for Bridgend bin lookups so temporary server restarts do not lock an offline error state.
+
+## v1.24.0 — 18 Dec 2026 (Feature update)
+
+**Bridgend bin & recycling lookup with Calendar and 7-day bin icons**
+
+- Added Bridgend portal rubbish and recycling lookup (default property 100100490265 plus postcode/house search), offline Firestore/local caching, reminders, notifications, and bin icons on Calendar and 7-day views.
+
 ## v1.23.2 — 18 Dec 2026 (Fix & polish)
 
 **My Day cleanup, birthday calendar routing & 7-day smart navigation**

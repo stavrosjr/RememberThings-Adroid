@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.28.2';
+export const APP_VERSION = '1.30.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,24 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.30.0',
+    changeType: 'minor',
+    date: '19 Dec 2026',
+    title: 'My Day parity & smart tab navigation for Show 8 and Tablet',
+    items: [
+      'Brought phone My Day improvements to Display mode: date-anchored Next 7 days with colour accent bars, hidden school holidays on weekends and Next 7 days (keeping INSET), Bridgend bin icons with duplicate reminder suppression, collapsible today’s lessons with holiday dimming, concise Next hospital visit card with letter links hidden, and tap-to-jump routing to matching Display tabs.',
+    ],
+  },
+  {
+    version: '1.29.0',
+    changeType: 'minor',
+    date: '18 Dec 2026',
+    title: 'Show 8 & Tablet Display modes with scanner-free tabs',
+    items: [
+      'Upgraded Kitchen Display with separate Echo Show 8 and Tablet presets, side rail/bottom nav tabs for Today, Month, School, Work, Hospital, Birthdays, and Reminders, full touch add/edit/tick-off actions, and zero scanning clutter.',
+    ],
+  },
   {
     version: '1.28.2',
     changeType: 'patch',
@@ -98,24 +116,6 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     title: 'Fix duplicate bin collection date during bank-holiday shifted weeks',
     items: [
       'Fixed weekly recycling projection to reuse any portal-confirmed bank-holiday shift in the same week (preventing an extra Friday collection alongside a shifted Sunday collection) and trimmed the Settings preview to the next 4 collections.',
-    ],
-  },
-  {
-    version: '1.24.1',
-    changeType: 'patch',
-    date: '18 Dec 2026',
-    title: 'Resilient Bridgend bin lookup fallback & clearer offline diagnostics',
-    items: [
-      'Added automatic GET fallback retry and non-sticky transient client diagnostics for Bridgend bin lookups so temporary server restarts do not lock an offline error state.',
-    ],
-  },
-  {
-    version: '1.24.0',
-    changeType: 'minor',
-    date: '18 Dec 2026',
-    title: 'Bridgend bin & recycling lookup with Calendar and 7-day bin icons',
-    items: [
-      'Added Bridgend portal rubbish and recycling lookup (default property 100100490265 plus postcode/house search), offline Firestore/local caching, reminders, notifications, and bin icons on Calendar and 7-day views.',
     ],
   },
 ];

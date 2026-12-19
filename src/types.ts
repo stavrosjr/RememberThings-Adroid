@@ -555,3 +555,6 @@ export const PATTERNS = {
 } as const;
 
 export const AUTO_DISPLAY_STORAGE_KEY = 'rememberthings_auto_display';
+export const DISPLAY_PRESET_STORAGE_KEY = 'rememberthings_display_preset';
+export type DisplayPreset = 'show8' | 'tablet';
+

@@ -108,7 +108,7 @@ export function FamilySettingsView({
       return false;
     }
   });
-  const [copiedDisplayUrl, setCopiedDisplayUrl] = useState(false);
+  const [copiedDisplayUrl, setCopiedDisplayUrl] = useState<'show8' | 'tablet' | null>(null);
 
   const [hhName, setHhName] = useState(household?.name || '');
   const [region, setRegion] = useState<BankHolidayRegion>(
@@ -1344,7 +1344,7 @@ export function FamilySettingsView({
         {kitchenOpen && (
           <div className="px-4 pb-4 pt-3 border-t border-[#ECE6D6] dark:border-[#223250] space-y-3">
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              Full-screen landscape wallboard with live UK clock, automatic midnight rollover, Today &amp; Week agenda, Month board, large text toggle, and auto night mode (21:00–07:00).
+              Scanner-free wallboard with dedicated Show 8 and Tablet presets, live UK clock, Today, Month, School, Work, Hospital, Birthdays, and Reminders tabs, plus full touch add, edit, and tick-off actions.
             </p>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -1378,39 +1378,48 @@ export function FamilySettingsView({
                 </span>
               </label>
 
-              <button
-                type="button"
-                onClick={async () => {
-                  const displayUrl = `${window.location.origin}${window.location.pathname}?mode=display`;
-                  try {
-                    await navigator.clipboard.writeText(displayUrl);
-                    setCopiedDisplayUrl(true);
-                    showToast('Display link copied to clipboard', 'success');
-                    if (copyDisplayTimerRef.current !== null) {
-                      window.clearTimeout(copyDisplayTimerRef.current);
-                    }
-                    copyDisplayTimerRef.current = window.setTimeout(() => {
-                      copyDisplayTimerRef.current = null;
-                      setCopiedDisplayUrl(false);
-                    }, 2200);
-                  } catch {
-                    showToast(displayUrl, 'default');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap self-start sm:self-auto"
-              >
-                {copiedDisplayUrl ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Copied ?mode=display link
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    Copy display link
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(['show8', 'tablet'] as const).map((presetKey) => {
+                  const label = presetKey === 'show8' ? 'Show 8 link' : 'Tablet link';
+                  const isCopied = copiedDisplayUrl === presetKey;
+                  return (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      onClick={async () => {
+                        const displayUrl = `${window.location.origin}${window.location.pathname}?mode=display&preset=${presetKey}`;
+                        try {
+                          await navigator.clipboard.writeText(displayUrl);
+                          setCopiedDisplayUrl(presetKey);
+                          showToast(`${presetKey === 'show8' ? 'Show 8' : 'Tablet'} link copied`, 'success');
+                          if (copyDisplayTimerRef.current !== null) {
+                            window.clearTimeout(copyDisplayTimerRef.current);
+                          }
+                          copyDisplayTimerRef.current = window.setTimeout(() => {
+                            copyDisplayTimerRef.current = null;
+                            setCopiedDisplayUrl(null);
+                          }, 2200);
+                        } catch {
+                          showToast(displayUrl, 'default');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium text-stone-700 dark:text-stone-200 border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          Copied {label}
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          Copy {label}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <ol className="text-xs text-stone-600 dark:text-stone-300 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] rounded-xl px-4 py-3 space-y-1 list-decimal list-inside">
@@ -1418,12 +1427,10 @@ export function FamilySettingsView({
                 On your Echo Show 8, say <span className="font-semibold">“Alexa, open Silk”</span>.
               </li>
               <li>
-                Visit the copied <span className="font-mono text-[11px]">?mode=display</span> link and
-                sign in with Google.
+                Visit the copied <span className="font-mono text-[11px]">?mode=display&amp;preset=show8</span> (or <span className="font-mono text-[11px]">preset=tablet</span>) link and sign in with Google.
               </li>
               <li>
-                Bookmark the page in Silk and tap <span className="font-semibold">Full screen</span> in
-                the top bar to hide the address bar.
+                Bookmark the page in Silk and open <span className="font-semibold">Display → Full screen</span> in the top bar to hide the address bar.
               </li>
             </ol>
           </div>
