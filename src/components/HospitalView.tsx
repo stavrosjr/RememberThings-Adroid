@@ -67,8 +67,11 @@ export function HospitalView({
     profiles,
     letters,
     lettersLoading,
+    lettersLoadingMore,
     lettersLoaded,
+    lettersHasMore,
     loadLetters,
+    loadMoreLetters,
     toggleEventChecklistItem,
     showToast,
   } = useFamily();
@@ -756,8 +759,27 @@ export function HospitalView({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filteredLetters.map(renderLetterCard)}
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {filteredLetters.map(renderLetterCard)}
+              </div>
+              {lettersHasMore && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    disabled={lettersLoadingMore}
+                    onClick={() => {
+                      void loadMoreLetters().catch(() => {
+                        showToast('Could not load more letters right now.', 'error');
+                      });
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] disabled:opacity-60 rounded-xl transition-colors"
+                  >
+                    {lettersLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {lettersLoadingMore ? 'Loading more...' : 'Load more letters'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -152,6 +152,7 @@ export interface Household {
   bankHolidayRegion: BankHolidayRegion;
   councilName: string;
   councilPostcode: string;
+  memberEmails?: string[];
   binSettings?: HouseholdBinSettings;
 }
 

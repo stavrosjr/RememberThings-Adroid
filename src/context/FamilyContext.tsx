@@ -22,13 +22,17 @@ import {
   getDocsFromCache,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
   type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -286,7 +290,10 @@ interface FamilyContextValue {
   binLookupResult: BridgendLookupResult | null;
   letters: AppointmentLetter[];
   lettersLoading: boolean;
+  lettersLoadingMore: boolean;
   lettersLoaded: boolean;
+  lettersHasMore: boolean;
+  eventsHasMore: boolean;
   isOwner: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -355,6 +362,8 @@ interface FamilyContextValue {
   toggleReminderPin: (reminder: ReminderNote) => Promise<void>;
   deleteReminder: (reminderId: string) => Promise<void>;
   loadLetters: (force?: boolean) => Promise<void>;
+  loadMoreLetters: () => Promise<void>;
+  loadMoreEvents: () => void;
   offlineLetterStats: OfflineLetterStats | null;
   downloadAllLettersForOffline: (opts?: {
     onProgress?: (progress: { completed: number; total: number; pagesCached: number }) => void;
@@ -491,8 +500,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const remindersRef = useRef<ReminderNote[]>([]);
   const [letters, setLetters] = useState<AppointmentLetter[]>([]);
   const [lettersLoading, setLettersLoading] = useState(false);
+  const [lettersLoadingMore, setLettersLoadingMore] = useState(false);
   const [lettersLoaded, setLettersLoaded] = useState(false);
+  const [lettersHasMore, setLettersHasMore] = useState(false);
+  const [eventsLimit, setEventsLimit] = useState(400);
+  const [eventsHasMore, setEventsHasMore] = useState(false);
   const [offlineLetterStats, setOfflineLetterStats] = useState<OfflineLetterStats | null>(null);
+  const lastLetterDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const letterCacheRef = useRef<Map<string, AppointmentLetter>>(new Map());
   const letterPagesCacheRef = useRef<Map<string, AppointmentLetterPage[]>>(new Map());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -830,9 +844,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     async function ensureFamilyAccessAndMemberUid(
       rootCol: HouseholdCollectionRoot,
       fid: string,
-      d: Record<string, unknown>
+      d: Record<string, unknown>,
+      preloadedAccessSnap?: { exists: () => boolean } | null
     ): Promise<boolean> {
       const existingMemberUids = Array.isArray(d.memberUids) ? d.memberUids : [];
+      const existingEmails = Array.isArray(d.memberEmails)
+        ? d.memberEmails.map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+        : [];
       let memberLinked =
         d.ownerUid === userUid ||
         d.ownerId === userUid ||
@@ -842,13 +860,25 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
-      let hasAccessDoc = false;
-      try {
-        const accessRef = doc(db, rootCol, fid, 'access', userUid);
-        const accessSnap = await getDocPreferServer(accessRef);
-        if (accessSnap.exists()) {
-          hasAccessDoc = true;
-        } else {
+      const accessRef = doc(db, rootCol, fid, 'access', userUid);
+      let hasAccessDoc = Boolean(preloadedAccessSnap?.exists());
+      if (preloadedAccessSnap === undefined) {
+        try {
+          const accessSnap = await getDocPreferServer(accessRef);
+          hasAccessDoc = accessSnap.exists();
+        } catch {
+          // Proceed with batch attempt if read fails transiently
+        }
+      }
+
+      const needsMemberUid = !existingMemberUids.includes(userUid);
+      const needsEmail = Boolean(userEmail) && !existingEmails.includes(userEmail);
+
+      if (!hasAccessDoc || needsMemberUid || needsEmail) {
+        const batch = writeBatch(db);
+        const now = serverTimestamp();
+
+        if (!hasAccessDoc) {
           const isFamilyOwnerUser = d.ownerUid === userUid || d.ownerId === userUid;
           const displayName =
             (user?.displayName || (isFamilyOwnerUser ? 'Family Owner' : 'Family Member'))
@@ -856,54 +886,32 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               .slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Member';
           const rawCode = typeof d.inviteCode === 'string' ? d.inviteCode.trim().toUpperCase() : '';
           const joinedViaCode = PATTERNS.INVITE_CODE.test(rawCode) ? rawCode : 'SHARED01';
-          await commitFirestoreWrite(
-            setDoc(accessRef, {
-              uid: userUid,
-              householdId: fid,
-              displayName,
-              role: isFamilyOwnerUser ? 'owner' : 'member',
-              joinedViaCode,
-              createdAt: serverTimestamp(),
-            }),
-            { label: 'Confirm household access', timeoutMs: 3500 }
-          );
-          hasAccessDoc = true;
+          batch.set(accessRef, {
+            uid: userUid,
+            householdId: fid,
+            displayName,
+            role: isFamilyOwnerUser ? 'owner' : 'member',
+            joinedViaCode,
+            createdAt: now,
+          });
         }
-      } catch {
-        // Ignore if access doc creation fails
-      }
 
-      if (!existingMemberUids.includes(userUid)) {
+        if (needsMemberUid || needsEmail) {
+          const patch: Record<string, unknown> = { updatedAt: now };
+          if (needsMemberUid) patch.memberUids = arrayUnion(userUid);
+          if (needsEmail) patch.memberEmails = arrayUnion(userEmail);
+          batch.update(doc(db, rootCol, fid), patch);
+        }
+
         try {
-          await commitFirestoreWrite(
-            updateDoc(doc(db, rootCol, fid), {
-              memberUids: arrayUnion(userUid),
-              updatedAt: serverTimestamp(),
-            }),
-            { label: 'Link member account', timeoutMs: 3500 }
-          );
-          memberLinked = true;
+          await commitFirestoreWrite(batch.commit(), {
+            label: 'Confirm household access',
+            timeoutMs: 4000,
+          });
+          hasAccessDoc = true;
+          if (needsMemberUid) memberLinked = true;
         } catch {
-          // Ignore if user cannot update memberUids or offline
-        }
-      }
-
-      if ((memberLinked || hasAccessDoc) && userEmail) {
-        const existingEmails = Array.isArray(d.memberEmails)
-          ? d.memberEmails.map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
-          : [];
-        if (!existingEmails.includes(userEmail)) {
-          try {
-            await commitFirestoreWrite(
-              updateDoc(doc(db, rootCol, fid), {
-                memberEmails: arrayUnion(userEmail),
-                updatedAt: serverTimestamp(),
-              }),
-              { label: 'Sync household email', timeoutMs: 3500 }
-            );
-          } catch {
-            // Non-critical if email array update fails
-          }
+          // Fall back silently if non-owner metadata sync is rejected or offline
         }
       }
 
@@ -945,7 +953,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
                     isFamilyMemberRecord(famData, userUid, userEmail) ||
                     Boolean(found.accessSnap?.exists());
                   if (belongs) {
-                    const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData);
+                    const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData, found.accessSnap);
                     if (cancelled) return;
                     if (ready) {
                       currentResolvedId = fid;
@@ -981,22 +989,6 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           matchedDoc = await queryFirstWorkspace('families', [
             where('memberEmails', 'array-contains', userEmail),
           ]);
-        }
-
-        if (cancelled) return;
-
-        // Fallback scan for legacy/object-based members in families
-        if (!matchedDoc) {
-          try {
-            const allFamiliesSnap = await getDocs(query(collection(db, 'families'), limit(50)));
-            if (cancelled) return;
-            matchedDoc =
-              allFamiliesSnap.docs.find((docSnap) =>
-                isFamilyMemberRecord(docSnap.data() as Record<string, unknown>, userUid, userEmail)
-              ) ?? null;
-          } catch {
-            // Ignore fallback scan error
-          }
         }
 
         if (cancelled) return;
@@ -1116,7 +1108,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               isFamilyMemberRecord(famData, userUid, userEmail) ||
               Boolean(found.accessSnap?.exists());
             if (!belongs) return;
-            const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData);
+            const ready = await ensureFamilyAccessAndMemberUid(found.root, fid, famData, found.accessSnap);
             if (cancelled || !ready) return;
             currentResolvedId = fid;
             saveLastHouseholdPointer(userUid, fid, found.root);
@@ -1150,7 +1142,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       setBinLookupResult(null);
       setLetters([]);
       setLettersLoaded(false);
+      setLettersHasMore(false);
+      setEventsLimit(400);
+      setEventsHasMore(false);
       setOfflineLetterStats(null);
+      lastLetterDocRef.current = null;
       letterCacheRef.current.clear();
       letterPagesCacheRef.current.clear();
       setDataLoading(false);
@@ -1167,6 +1163,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     setLetters([]);
     setLettersLoaded(false);
+    setLettersHasMore(false);
+    setEventsHasMore(false);
+    lastLetterDocRef.current = null;
     letterCacheRef.current.clear();
     letterPagesCacheRef.current.clear();
 
@@ -1195,6 +1194,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             bankHolidayRegion: (d.bankHolidayRegion as BankHolidayRegion) || 'england-and-wales',
             councilName: String(d.councilName || ''),
             councilPostcode: String(d.councilPostcode || ''),
+            memberEmails: Array.isArray(d.memberEmails)
+              ? d.memberEmails
+                  .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+                  .map((e) => e.trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX))
+              : [],
             binSettings: normalizeBinSettings(d.binSettings),
           });
         } else {
@@ -1236,7 +1240,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     const accessPath = `${householdRoot}/${householdId}/access`;
     const unsubAccess = onSnapshot(
-      query(collection(db, accessPath), where('householdId', '==', householdId)),
+      query(collection(db, accessPath), limit(50)),
       (snap) => {
         const list: HouseholdAccessMember[] = snap.docs.map((d) => {
           const data = d.data();
@@ -1267,7 +1271,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     const profilesPath = `${householdRoot}/${householdId}/profiles`;
     const unsubProfiles = onSnapshot(
-      query(collection(db, profilesPath), where('householdId', '==', householdId)),
+      query(collection(db, profilesPath), limit(100)),
       (snap) => {
         const list: FamilyProfile[] = snap.docs.map((d) => {
           const data = d.data();
@@ -1309,44 +1313,56 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     );
 
     const eventsPath = `${householdRoot}/${householdId}/events`;
+    const mapEventDoc = (d: QueryDocumentSnapshot<DocumentData>): FamilyEvent => {
+      const data = d.data();
+      return {
+        id: d.id,
+        householdId: String(data.householdId || householdId),
+        title: String(data.title || ''),
+        category: (data.category as EventCategory) || 'other',
+        startDate: String(data.startDate || ''),
+        endDate: String(data.endDate || data.startDate || ''),
+        allDay: Boolean(data.allDay),
+        startTime: String(data.startTime || ''),
+        endTime: String(data.endTime || ''),
+        memberIds: Array.isArray(data.memberIds) ? data.memberIds.map(String) : [],
+        location: String(data.location || ''),
+        clinician: String(data.clinician || ''),
+        recurrence: coerceRecurrenceRule(data.recurrence),
+        recurrenceConfig: parseRecurrenceConfigFromFirestore(data.recurrenceConfig),
+        birthYear: typeof data.birthYear === 'number' ? data.birthYear : null,
+        childcareNeeded: Boolean(data.childcareNeeded),
+        checklist: Array.isArray(data.checklist)
+          ? data.checklist.map((c: Record<string, unknown>) => ({
+              id: String(c.id || ''),
+              text: String(c.text || ''),
+              done: Boolean(c.done),
+            }))
+          : [],
+        sourceTag: String(data.sourceTag || ''),
+        sourceUrl: String(data.sourceUrl || ''),
+        notes: String(data.notes || ''),
+        letterId: typeof data.letterId === 'string' ? data.letterId : '',
+        referenceNumber: typeof data.referenceNumber === 'string' ? data.referenceNumber : '',
+        createdBy: String(data.createdBy || ''),
+      };
+    };
+
+    let recentEventDocs: FamilyEvent[] = [];
+    let recurringEventDocs: FamilyEvent[] = [];
+    const mergeAndPublishEvents = () => {
+      const merged = new Map<string, FamilyEvent>();
+      for (const ev of recurringEventDocs) merged.set(ev.id, ev);
+      for (const ev of recentEventDocs) merged.set(ev.id, ev);
+      setEvents(Array.from(merged.values()));
+    };
+
     const unsubEvents = onSnapshot(
-      query(collection(db, eventsPath), where('householdId', '==', householdId)),
+      query(collection(db, eventsPath), orderBy('startDate', 'desc'), limit(eventsLimit)),
       (snap) => {
-        const list: FamilyEvent[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            householdId: String(data.householdId || householdId),
-            title: String(data.title || ''),
-            category: (data.category as EventCategory) || 'other',
-            startDate: String(data.startDate || ''),
-            endDate: String(data.endDate || data.startDate || ''),
-            allDay: Boolean(data.allDay),
-            startTime: String(data.startTime || ''),
-            endTime: String(data.endTime || ''),
-            memberIds: Array.isArray(data.memberIds) ? data.memberIds.map(String) : [],
-            location: String(data.location || ''),
-            clinician: String(data.clinician || ''),
-            recurrence: coerceRecurrenceRule(data.recurrence),
-            recurrenceConfig: parseRecurrenceConfigFromFirestore(data.recurrenceConfig),
-            birthYear: typeof data.birthYear === 'number' ? data.birthYear : null,
-            childcareNeeded: Boolean(data.childcareNeeded),
-            checklist: Array.isArray(data.checklist)
-              ? data.checklist.map((c: Record<string, unknown>) => ({
-                  id: String(c.id || ''),
-                  text: String(c.text || ''),
-                  done: Boolean(c.done),
-                }))
-              : [],
-            sourceTag: String(data.sourceTag || ''),
-            sourceUrl: String(data.sourceUrl || ''),
-            notes: String(data.notes || ''),
-            letterId: typeof data.letterId === 'string' ? data.letterId : '',
-            referenceNumber: typeof data.referenceNumber === 'string' ? data.referenceNumber : '',
-            createdBy: String(data.createdBy || ''),
-          };
-        });
-        setEvents(list);
+        recentEventDocs = snap.docs.map(mapEventDoc);
+        setEventsHasMore(snap.docs.length >= eventsLimit);
+        mergeAndPublishEvents();
         eventsReady = true;
         markReady();
       },
@@ -1362,9 +1378,21 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
+    // Keep birthdays and recurring events loaded even if older than the bounded recent window
+    const unsubRecurringEvents = onSnapshot(
+      query(collection(db, eventsPath), where('recurrence', '!=', 'none'), limit(150)),
+      (snap) => {
+        recurringEventDocs = snap.docs.map(mapEventDoc);
+        mergeAndPublishEvents();
+      },
+      (error) => {
+        notifyTransientSyncError(error);
+      }
+    );
+
     const remindersPath = `${householdRoot}/${householdId}/reminders`;
     const unsubReminders = onSnapshot(
-      query(collection(db, remindersPath), where('householdId', '==', householdId)),
+      query(collection(db, remindersPath), limit(300)),
       (snap) => {
         const list: ReminderNote[] = snap.docs.map((d) => {
           const data = d.data();
@@ -1413,7 +1441,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     const timetablesPath = `${householdRoot}/${householdId}/timetables`;
     const unsubTimetables = onSnapshot(
-      query(collection(db, timetablesPath), where('householdId', '==', householdId), limit(20)),
+      query(collection(db, timetablesPath), limit(20)),
       (snap) => {
         const list: SchoolTimetable[] = snap.docs.map((d) => {
           const data = d.data();
@@ -1465,7 +1493,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
     const workRotasPath = `${householdRoot}/${householdId}/workRotas`;
     const unsubWorkRotas = onSnapshot(
-      query(collection(db, workRotasPath), where('householdId', '==', householdId), limit(20)),
+      query(collection(db, workRotasPath), limit(20)),
       (snap) => {
         const list: WorkRotaConfig[] = snap.docs.map((d) => {
           const data = d.data();
@@ -1541,12 +1569,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       unsubAccess();
       unsubProfiles();
       unsubEvents();
+      unsubRecurringEvents();
       unsubReminders();
       unsubTimetables();
       unsubWorkRotas();
       unsubBinSchedule();
     };
-  }, [authReady, userUid, householdRoot, householdId, showToast]);
+  }, [authReady, userUid, householdRoot, householdId, eventsLimit, showToast]);
 
   const signInWithGoogle = useCallback(async () => {
     if (isNativePlatform()) {
@@ -1796,20 +1825,6 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           householdName: String(d.householdName || 'Family Household'),
         };
       }
-
-      const familySnap = await getDocs(
-        query(collection(db, 'families'), where('inviteCode', '==', code), limit(1))
-      );
-      if (!familySnap.empty) {
-        const famDoc = familySnap.docs[0];
-        const d = famDoc.data();
-        return {
-          code: String(d.inviteCode || code),
-          householdId: famDoc.id,
-          householdName: String(d.name || 'Family Household'),
-        };
-      }
-
       return null;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, `invites/${code}`);
@@ -1830,126 +1845,87 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
 
       const displayName = (user.displayName || 'Family Member').trim().slice(0, LIMITS.DISPLAY_NAME_MAX) || 'Member';
-      const now = serverTimestamp();
+      const normalizedJoinEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
       const userRef = doc(db, 'users', user.uid);
-
       const existingUserSnap = await getDoc(userRef).catch(() => null);
+      const userExists = Boolean(existingUserSnap?.exists());
 
-      const readServerOrCacheDoc = async (
-        colRoot: HouseholdCollectionRoot,
-        hid: string
-      ) => {
-        const ref = doc(db, colRoot, hid);
+      const attemptAtomicJoin = async (colRoot: HouseholdCollectionRoot): Promise<boolean> => {
+        const familyRef = doc(db, colRoot, invite.householdId);
+        const accessRef = doc(db, colRoot, invite.householdId, 'access', user.uid);
+        const existingAccessSnap = await getDoc(accessRef).catch(() => null);
+        const now = serverTimestamp();
+
+        const batch = writeBatch(db);
+        if (!existingAccessSnap?.exists()) {
+          batch.set(accessRef, {
+            uid: user.uid,
+            householdId: invite.householdId,
+            displayName,
+            role: 'member',
+            joinedViaCode: code,
+            createdAt: now,
+          });
+        }
+
+        const familyPatch: Record<string, unknown> = {
+          memberUids: arrayUnion(user.uid),
+          updatedAt: now,
+        };
+        if (normalizedJoinEmail) {
+          familyPatch.memberEmails = arrayUnion(normalizedJoinEmail);
+        }
+        batch.update(familyRef, familyPatch);
+
+        if (userExists) {
+          batch.update(userRef, {
+            householdId: invite.householdId,
+            updatedAt: now,
+          });
+        } else {
+          batch.set(userRef, {
+            userId: user.uid,
+            householdId: invite.householdId,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
         try {
-          return await getDocFromServer(ref);
-        } catch (readErr) {
-          const readCode =
-            typeof readErr === 'object' && readErr !== null && 'code' in readErr
-              ? String((readErr as { code?: unknown }).code || '')
+          await batch.commit();
+          return true;
+        } catch (err) {
+          const errCode =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
               : '';
-          const readMsg = readErr instanceof Error ? readErr.message.toLowerCase() : '';
-          if (readCode === 'unavailable' || readMsg.includes('offline')) {
-            return await getDoc(ref);
+          const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
+          if (colRoot === 'families' && (errCode.includes('not-found') || errMsg.includes('no document to update'))) {
+            return false;
           }
-          handleFirestoreError(readErr, OperationType.GET, `${colRoot}/${hid}`);
+          throw err;
         }
       };
 
       let resolvedRoot: HouseholdCollectionRoot = 'families';
-      let resolvedHouseholdId = invite.householdId;
-      let existingFamilySnap = await readServerOrCacheDoc('families', invite.householdId);
-
-      if (!existingFamilySnap.exists()) {
-        const fallbackSnap = await getDocs(
-          query(collection(db, 'families'), where('inviteCode', '==', code), limit(1))
-        ).catch(() => null);
-        if (fallbackSnap && !fallbackSnap.empty) {
-          const matchedFam = fallbackSnap.docs[0];
-          resolvedRoot = 'families';
-          resolvedHouseholdId = matchedFam.id;
-          existingFamilySnap = matchedFam;
-        } else {
-          const legacyHouseholdSnap = await readServerOrCacheDoc('households', invite.householdId);
-          if (legacyHouseholdSnap.exists()) {
-            resolvedRoot = 'households';
-            resolvedHouseholdId = legacyHouseholdSnap.id;
-            existingFamilySnap = legacyHouseholdSnap;
-          } else {
+      try {
+        const joinedFamilies = await attemptAtomicJoin('families');
+        if (!joinedFamilies) {
+          resolvedRoot = 'households';
+          const joinedHouseholds = await attemptAtomicJoin('households');
+          if (!joinedHouseholds) {
             throw new Error(
               'That invite code points to a household that no longer exists. Ask the household owner for a fresh code.'
             );
           }
         }
-      }
-
-      const resolvedFamilyRef = doc(db, resolvedRoot, resolvedHouseholdId);
-      const resolvedAccessRef = doc(db, resolvedRoot, resolvedHouseholdId, 'access', user.uid);
-      const resolvedAccessSnap = await getDoc(resolvedAccessRef).catch(() => null);
-
-      const famData = existingFamilySnap.data() as Record<string, unknown>;
-      const existingMemberUids = Array.isArray(famData.memberUids) ? famData.memberUids : [];
-      const alreadyInMemberUids = existingMemberUids.includes(user.uid);
-      const isOwnerInDoc = famData.ownerUid === user.uid || famData.ownerId === user.uid;
-
-      const normalizedJoinEmail = (user.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
-
-      // Create access/{uid} first so invite proof or owner role is verified directly
-      if (!resolvedAccessSnap || !resolvedAccessSnap.exists()) {
-        try {
-          await setDoc(resolvedAccessRef, {
-            uid: user.uid,
-            householdId: resolvedHouseholdId,
-            displayName,
-            role: isOwnerInDoc ? 'owner' : 'member',
-            joinedViaCode: code,
-            createdAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `${resolvedRoot}/${resolvedHouseholdId}/access/${user.uid}`);
-        }
-      }
-
-      // Add user UID to household memberUids now that access/{uid} exists
-      if (!alreadyInMemberUids) {
-        try {
-          await updateDoc(resolvedFamilyRef, {
-            memberUids: arrayUnion(user.uid),
-            updatedAt: now,
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `${resolvedRoot}/${resolvedHouseholdId}`);
-        }
-      }
-
-      // Persist active household pointer on users/{uid}
-      const userExists = Boolean(existingUserSnap && existingUserSnap.exists());
-      try {
-        if (userExists) {
-          await updateDoc(userRef, {
-            householdId: resolvedHouseholdId,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(userRef, {
-            userId: user.uid,
-            householdId: resolvedHouseholdId,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
       } catch (error) {
-        handleFirestoreError(error, userExists ? OperationType.UPDATE : OperationType.CREATE, `users/${user.uid}`);
+        handleFirestoreError(error, OperationType.WRITE, `${resolvedRoot}/${invite.householdId}`);
       }
 
-      if (normalizedJoinEmail) {
-        await updateDoc(resolvedFamilyRef, {
-          memberEmails: arrayUnion(normalizedJoinEmail),
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
-      saveLastHouseholdPointer(user.uid, resolvedHouseholdId, resolvedRoot);
+      saveLastHouseholdPointer(user.uid, invite.householdId, resolvedRoot);
       setHouseholdRoot(resolvedRoot);
-      setHouseholdId(resolvedHouseholdId);
+      setHouseholdId(invite.householdId);
       showToast(`Joined ${invite.householdName}`, 'success');
     },
     [user, lookupInvite, showToast]
@@ -2157,12 +2133,17 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       occurrences: BinCollectionOccurrence[],
       propertyId: string,
       address: string,
-      portalUrl: string
+      portalUrl: string,
+      extraOps: Array<
+        | { kind: 'set'; refPath: string; data: Record<string, unknown> }
+        | { kind: 'update'; refPath: string; data: Record<string, unknown> }
+        | { kind: 'delete'; refPath: string }
+      > = []
     ) => {
       if (!user || !household || occurrences.length === 0) return;
       const todayISO = getTodayISO();
       const upcoming = occurrences.filter((occ) => occ.date >= todayISO).slice(0, 14);
-      if (upcoming.length === 0) return;
+      if (upcoming.length === 0 && extraOps.length === 0) return;
 
       const existingEvents = eventsRef.current;
       const existingById = new Map(existingEvents.map((ev) => [ev.id, ev]));
@@ -2172,7 +2153,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         | { kind: 'set'; refPath: string; data: Record<string, unknown> }
         | { kind: 'update'; refPath: string; data: Record<string, unknown> }
         | { kind: 'delete'; refPath: string }
-      > = [];
+      > = [...extraOps];
 
       const cleanLocation = (address || '').trim().slice(0, LIMITS.EVENT_LOCATION_MAX);
       const cleanPortalUrl = PATTERNS.HTTP_URL.test(portalUrl)
@@ -2390,19 +2371,20 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             setBinSchedule(docData);
             writeBinScheduleCache(household.id, docData);
 
-            const scheduleRef = doc(
-              db,
-              householdRoot,
-              household.id,
-              'binSchedules',
-              BIN_SCHEDULE_DOC_ID
-            );
-            await setDoc(scheduleRef, {
-              ...docData,
-              updatedAt: serverTimestamp(),
-            }).catch(() => {
-              // Offline cache already saved to localStorage; Firestore queues when online
-            });
+            const extraBinOps: Array<
+              | { kind: 'set'; refPath: string; data: Record<string, unknown> }
+              | { kind: 'update'; refPath: string; data: Record<string, unknown> }
+              | { kind: 'delete'; refPath: string }
+            > = [
+              {
+                kind: 'set',
+                refPath: `${householdRoot}/${household.id}/binSchedules/${BIN_SCHEDULE_DOC_ID}`,
+                data: {
+                  ...docData,
+                  updatedAt: serverTimestamp(),
+                },
+              },
+            ];
 
             if (saveAsDefault) {
               const nextSettings = normalizeBinSettings({
@@ -2416,11 +2398,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
                 lastDiagnosticCode: result.diagnosticCode,
                 lastError: '',
               });
-              await updateDoc(doc(db, householdRoot, household.id), {
-                binSettings: nextSettings,
-                updatedAt: serverTimestamp(),
-              }).catch(() => {
-                // ignore offline settings update errors
+              extraBinOps.push({
+                kind: 'update',
+                refPath: `${householdRoot}/${household.id}`,
+                data: {
+                  binSettings: nextSettings,
+                  updatedAt: serverTimestamp(),
+                },
               });
             }
 
@@ -2428,9 +2412,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
               occurrences,
               resolvedPropId,
               docData.address,
-              docData.portalUrl
+              docData.portalUrl,
+              extraBinOps
             ).catch(() => {
-              // ignore offline event sync errors
+              // Offline cache already saved to localStorage; Firestore queues when online
             });
           }
 
@@ -2532,7 +2517,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
   const computeUpdatedMemberEmails = useCallback(
     async (
-      fid: string,
+      _fid: string,
       nextProfilesList: Array<{ email?: string }>,
       removedEmail?: string
     ): Promise<string[]> => {
@@ -2544,26 +2529,22 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const currentUserEmail = (user?.email || '').trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
       if (currentUserEmail) emailSet.add(currentUserEmail);
 
-      try {
-        const famSnap = await getDoc(doc(db, householdRoot, fid));
-        const rawEmails = famSnap.data()?.memberEmails;
-        if (Array.isArray(rawEmails)) {
-          const cleanRemoved = (removedEmail || '').trim().toLowerCase();
-          for (const entry of rawEmails) {
-            if (typeof entry !== 'string') continue;
-            const clean = entry.trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
-            if (!clean) continue;
-            if (cleanRemoved && clean === cleanRemoved) continue;
-            emailSet.add(clean);
-          }
+      // Reuse live in-memory household.memberEmails instead of issuing an extra getDoc read
+      const rawEmails = household?.memberEmails;
+      if (Array.isArray(rawEmails)) {
+        const cleanRemoved = (removedEmail || '').trim().toLowerCase();
+        for (const entry of rawEmails) {
+          if (typeof entry !== 'string') continue;
+          const clean = entry.trim().toLowerCase().slice(0, LIMITS.PROFILE_EMAIL_MAX);
+          if (!clean) continue;
+          if (cleanRemoved && clean === cleanRemoved) continue;
+          emailSet.add(clean);
         }
-      } catch {
-        // Fall back cleanly to profile + current user emails when offline
       }
 
       return Array.from(emailSet).slice(0, 30);
     },
-    [user?.email, householdRoot]
+    [user?.email, household?.memberEmails]
   );
 
   const addProfile = useCallback(
@@ -3289,10 +3270,29 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       ops.push({ kind: 'delete', refPath: `${householdRoot}/${household.id}/events/${id}` });
     }
 
+    const inMemoryIds = new Set(eventsRef.current.map((e) => e.id));
+    const missingIds = snap.overwrittenEvents
+      .map((prev) => prev.id)
+      .filter((id) => PATTERNS.ID.test(id) && !inMemoryIds.has(id));
+    const existenceMap = new Map<string, boolean>();
+    if (missingIds.length > 0) {
+      const checks = await Promise.all(
+        missingIds.map(async (id) => {
+          const existingSnap = await getDoc(
+            doc(db, `${householdRoot}/${household.id}/events/${id}`)
+          ).catch(() => null);
+          return [id, Boolean(existingSnap?.exists())] as const;
+        })
+      );
+      for (const [id, exists] of checks) {
+        existenceMap.set(id, exists);
+      }
+    }
+
     for (const prev of snap.overwrittenEvents) {
       if (!PATTERNS.ID.test(prev.id)) continue;
       const refPath = `${householdRoot}/${household.id}/events/${prev.id}`;
-      const existingSnap = await getDoc(doc(db, refPath)).catch(() => null);
+      const docExists = inMemoryIds.has(prev.id) || existenceMap.get(prev.id) === true;
       const mutableFields = {
         title: prev.title.slice(0, LIMITS.EVENT_TITLE_MAX),
         category: prev.category,
@@ -3316,7 +3316,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         referenceNumber: (prev.referenceNumber || '').slice(0, LIMITS.EVENT_REFERENCE_MAX),
         updatedAt: now,
       };
-      if (existingSnap?.exists()) {
+      if (docExists) {
         ops.push({
           kind: 'update',
           refPath,
@@ -3991,13 +3991,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const LETTERS_PAGE_SIZE = 20;
+
+  const loadMoreEvents = useCallback(() => {
+    setEventsLimit((curr) => curr + 250);
+  }, []);
+
   const loadLetters = useCallback(
     async (force = false) => {
       if (!household) return;
       if (lettersLoaded && !force) return;
       setLettersLoading(true);
       const path = `${householdRoot}/${household.id}/letters`;
-      const q = query(collection(db, path), where('householdId', '==', household.id), limit(120));
+      const q = query(
+        collection(db, path),
+        orderBy('createdAt', 'desc'),
+        limit(LETTERS_PAGE_SIZE)
+      );
       try {
         const snap = isClientCurrentlyOffline()
           ? await getDocsFromCache(q).catch(() => getDocs(q))
@@ -4005,9 +4015,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         const list = sortLettersByDate(
           snap.docs.map((d) => mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id))
         );
+        letterCacheRef.current.clear();
         for (const l of list) {
           letterCacheRef.current.set(l.id, l);
         }
+        lastLetterDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
+        setLettersHasMore(snap.docs.length >= LETTERS_PAGE_SIZE);
         setLetters(list);
         setLettersLoaded(true);
         persistLetterOfflineStats(household.id, list);
@@ -4023,6 +4036,47 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     },
     [household, householdRoot, lettersLoaded, mapLetterDoc, persistLetterOfflineStats]
   );
+
+  const loadMoreLetters = useCallback(async () => {
+    if (!household || !lettersHasMore || lettersLoadingMore || !lastLetterDocRef.current) return;
+    setLettersLoadingMore(true);
+    const path = `${householdRoot}/${household.id}/letters`;
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      startAfter(lastLetterDocRef.current),
+      limit(LETTERS_PAGE_SIZE)
+    );
+    try {
+      const snap = isClientCurrentlyOffline()
+        ? await getDocsFromCache(q).catch(() => getDocs(q))
+        : await getDocs(q).catch(() => getDocsFromCache(q));
+      if (snap.docs.length > 0) {
+        lastLetterDocRef.current = snap.docs[snap.docs.length - 1];
+      }
+      setLettersHasMore(snap.docs.length >= LETTERS_PAGE_SIZE);
+      const nextBatch = snap.docs.map((d) =>
+        mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id)
+      );
+      for (const l of nextBatch) {
+        letterCacheRef.current.set(l.id, l);
+      }
+      setLetters((prev) => {
+        const merged = new Map<string, AppointmentLetter>();
+        for (const l of prev) merged.set(l.id, l);
+        for (const l of nextBatch) merged.set(l.id, l);
+        const sorted = sortLettersByDate(Array.from(merged.values()));
+        persistLetterOfflineStats(household.id, sorted);
+        return sorted;
+      });
+    } catch (error) {
+      if (!isClientCurrentlyOffline()) {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    } finally {
+      setLettersLoadingMore(false);
+    }
+  }, [household, householdRoot, lettersHasMore, lettersLoadingMore, mapLetterDoc, persistLetterOfflineStats]);
 
   const getLetterById = useCallback(
     async (letterId: string): Promise<AppointmentLetter | null> => {
@@ -4094,17 +4148,38 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       }
 
       const path = `${householdRoot}/${household.id}/letters`;
-      const snap = await getDocs(
-        query(collection(db, path), where('householdId', '==', household.id), limit(120))
-      );
-      const list = sortLettersByDate(
-        snap.docs.map((d) => mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id))
-      );
-      for (const l of list) {
-        letterCacheRef.current.set(l.id, l);
+      let list: AppointmentLetter[];
+      if (lettersLoaded && !lettersHasMore) {
+        list = [...letters];
+      } else {
+        const merged = new Map<string, AppointmentLetter>();
+        if (lettersLoaded) {
+          for (const l of letters) merged.set(l.id, l);
+        }
+        let cursor: QueryDocumentSnapshot<DocumentData> | null = lettersLoaded
+          ? lastLetterDocRef.current
+          : null;
+        let more = true;
+        while (more && merged.size < 120) {
+          if (opts?.signal?.aborted) break;
+          const q = cursor
+            ? query(collection(db, path), orderBy('createdAt', 'desc'), startAfter(cursor), limit(LETTERS_PAGE_SIZE))
+            : query(collection(db, path), orderBy('createdAt', 'desc'), limit(LETTERS_PAGE_SIZE));
+          const snap = await getDocs(q);
+          for (const d of snap.docs) {
+            const mapped = mapLetterDoc(d.id, d.data() as Record<string, unknown>, household.id);
+            merged.set(mapped.id, mapped);
+            letterCacheRef.current.set(mapped.id, mapped);
+          }
+          cursor = snap.docs[snap.docs.length - 1] ?? cursor;
+          more = snap.docs.length >= LETTERS_PAGE_SIZE;
+        }
+        lastLetterDocRef.current = cursor;
+        setLettersHasMore(more);
+        list = sortLettersByDate(Array.from(merged.values()));
+        setLetters(list);
+        setLettersLoaded(true);
       }
-      setLetters(list);
-      setLettersLoaded(true);
 
       let pagesCached = 0;
       let completed = 0;
@@ -4119,7 +4194,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           cancelled = true;
           break;
         }
-        if ((letter.pageCount || 1) > 1) {
+        if ((letter.pageCount || 1) > 1 && !letterPagesCacheRef.current.has(letter.id)) {
           try {
             const pages = await getLetterPages(letter.id, true);
             pagesCached += pages.length;
@@ -4139,7 +4214,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       persistLetterOfflineStats(household.id, list);
       return { total, completed, pagesCached, cancelled, failed };
     },
-    [household, householdRoot, mapLetterDoc, getLetterPages, persistLetterOfflineStats]
+    [household, householdRoot, letters, lettersLoaded, lettersHasMore, mapLetterDoc, getLetterPages, persistLetterOfflineStats]
   );
 
   const queueExtraLetterPages = useCallback(
@@ -4812,28 +4887,38 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
-        const res = await commitFirestoreWrite(
-          updateDoc(doc(db, path), {
-            ...core,
-            updatedAt: serverTimestamp(),
-          }),
-          { label: `Update timetable "${core.label || 'Timetable'}"` }
+        const now = serverTimestamp();
+        const hasActiveShare = Boolean(
+          existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)
         );
-        // Keep active read-only child share snapshot silently synced
-        if (existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)) {
+        let res: { queuedOffline: boolean };
+        if (hasActiveShare && existing?.shareToken) {
           const shareFields = buildShareSnapshotFields(core, {
             hideTeachers: Boolean(existing.shareHideTeachers),
             hideSchool: Boolean(existing.shareHideSchool),
           });
-          await commitFirestoreWrite(
-            updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
-              ...shareFields,
-              updatedAt: serverTimestamp(),
-            }),
-            { id: `share-sync-${existing.shareToken}`, label: 'Sync timetable share link' }
-          ).catch(() => {
-            // Do not block parent edits if a stale share doc was already removed
+          const batch = writeBatch(db);
+          batch.update(doc(db, path), { ...core, updatedAt: now });
+          batch.update(doc(db, `timetableShares/${existing.shareToken}`), {
+            ...shareFields,
+            updatedAt: now,
           });
+          try {
+            res = await commitFirestoreWrite(batch.commit(), {
+              label: `Update timetable "${core.label || 'Timetable'}"`,
+            });
+          } catch {
+            // Fall back to timetable-only update if the share doc was deleted externally
+            res = await commitFirestoreWrite(
+              updateDoc(doc(db, path), { ...core, updatedAt: serverTimestamp() }),
+              { label: `Update timetable "${core.label || 'Timetable'}"` }
+            );
+          }
+        } else {
+          res = await commitFirestoreWrite(
+            updateDoc(doc(db, path), { ...core, updatedAt: now }),
+            { label: `Update timetable "${core.label || 'Timetable'}"` }
+          );
         }
         showToast(
           res.queuedOffline ? OFFLINE_SAVED_TOAST : input.toastMessage || 'Timetable updated',
@@ -4867,30 +4952,43 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const path = `${householdRoot}/${household.id}/timetables/${timetableId}`;
       const existing = timetables.find((t) => t.id === timetableId);
       try {
-        const res = await commitFirestoreWrite(
-          updateDoc(doc(db, path), {
-            anchorMonday,
-            anchorWeek,
-            skipHolidayWeeks,
-            showOnMyDay: Boolean(patch.showOnMyDay),
-            updatedAt: serverTimestamp(),
-          }),
-          { label: 'Update timetable schedule' }
-        );
+        const now = serverTimestamp();
+        const ttPatch = {
+          anchorMonday,
+          anchorWeek,
+          skipHolidayWeeks,
+          showOnMyDay: Boolean(patch.showOnMyDay),
+          updatedAt: now,
+        };
+        let res: { queuedOffline: boolean };
         if (existing?.shareToken && PATTERNS.SHARE_TOKEN.test(existing.shareToken)) {
           const holidayMondays = skipHolidayWeeks
             ? extractFullHolidayMondays(events, existing.childId, getTodayISO())
             : [];
-          await commitFirestoreWrite(
-            updateDoc(doc(db, `timetableShares/${existing.shareToken}`), {
-              anchorMonday,
-              anchorWeek,
-              skipHolidayWeeks,
-              holidayMondays,
-              updatedAt: serverTimestamp(),
-            }),
-            { id: `share-cal-${existing.shareToken}`, label: 'Sync timetable share link' }
-          ).catch(() => {});
+          const batch = writeBatch(db);
+          batch.update(doc(db, path), ttPatch);
+          batch.update(doc(db, `timetableShares/${existing.shareToken}`), {
+            anchorMonday,
+            anchorWeek,
+            skipHolidayWeeks,
+            holidayMondays,
+            updatedAt: now,
+          });
+          try {
+            res = await commitFirestoreWrite(batch.commit(), {
+              label: 'Update timetable schedule',
+            });
+          } catch {
+            res = await commitFirestoreWrite(
+              updateDoc(doc(db, path), { ...ttPatch, updatedAt: serverTimestamp() }),
+              { label: 'Update timetable schedule' }
+            );
+          }
+        } else {
+          res = await commitFirestoreWrite(
+            updateDoc(doc(db, path), ttPatch),
+            { label: 'Update timetable schedule' }
+          );
         }
         if (res.queuedOffline) {
           showToast(OFFLINE_SAVED_TOAST);
@@ -5226,7 +5324,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       binLookupResult,
       letters,
       lettersLoading,
+      lettersLoadingMore,
       lettersLoaded,
+      lettersHasMore,
+      eventsHasMore,
       isOwner,
       theme,
       toggleTheme,
@@ -5268,6 +5369,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderPin,
       deleteReminder,
       loadLetters,
+      loadMoreLetters,
+      loadMoreEvents,
       offlineLetterStats,
       downloadAllLettersForOffline,
       getLetterById,
@@ -5309,7 +5412,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       binLookupResult,
       letters,
       lettersLoading,
+      lettersLoadingMore,
       lettersLoaded,
+      lettersHasMore,
+      eventsHasMore,
       isOwner,
       theme,
       toggleTheme,
@@ -5350,6 +5456,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderPin,
       deleteReminder,
       loadLetters,
+      loadMoreLetters,
+      loadMoreEvents,
       offlineLetterStats,
       downloadAllLettersForOffline,
       getLetterById,

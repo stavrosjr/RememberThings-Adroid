@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.30.0';
+export const APP_VERSION = '1.31.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,24 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.31.0',
+    changeType: 'minor',
+    date: '19 Dec 2026',
+    title: 'Firestore query optimization, pagination & security hardening',
+    items: [
+      'Bounded subcollection listeners, added cursor pagination for saved letters and event expansion, batched related household/join/timetable/bin writes, added composite indexes, and hardened Firestore security rules with strict membership isolation and field validation.',
+    ],
+  },
+  {
+    version: '1.30.1',
+    changeType: 'patch',
+    date: '19 Dec 2026',
+    title: 'Spanning holiday bars in Display mode Month view',
+    items: [
+      'Matched Display mode Month view to phone mode so multi-day holidays span across week rows as continuous bars instead of repeating on each day, while keeping single-day inset and bank holidays inside their day cells below the bar.',
+    ],
+  },
   {
     version: '1.30.0',
     changeType: 'minor',
@@ -107,15 +125,6 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     title: 'Plain descriptive form placeholders across the app',
     items: [
       'Replaced sample names, addresses, property IDs, and dummy examples in form placeholders and validation hints with plain labels while keeping saved household bin settings in Firestore.',
-    ],
-  },
-  {
-    version: '1.24.2',
-    changeType: 'patch',
-    date: '18 Dec 2026',
-    title: 'Fix duplicate bin collection date during bank-holiday shifted weeks',
-    items: [
-      'Fixed weekly recycling projection to reuse any portal-confirmed bank-holiday shift in the same week (preventing an extra Friday collection alongside a shifted Sunday collection) and trimmed the Settings preview to the next 4 collections.',
     ],
   },
 ];

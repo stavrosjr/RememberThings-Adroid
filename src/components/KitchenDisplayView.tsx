@@ -64,6 +64,11 @@ import {
   parseISODate,
   toISODate,
 } from '../utils/dateUtils';
+import {
+  buildWeekHolidayLayout,
+  isMultiDayHolidayOccurrence,
+  type MonthGridCell,
+} from '../utils/calendarLayout';
 import { formatRecurrenceSummary } from '../utils/recurrenceUtils';
 import {
   deriveTimetableDayExtrasForDate,
@@ -128,6 +133,34 @@ interface KitchenDisplayViewProps {
   onAddReminder: (opts?: { date?: string; topic?: ReminderTopic }) => void;
   onEditEvent: (event: FamilyEvent) => void;
 }
+
+// Static Tailwind grid placement tokens (avoids dynamic class purging)
+const COL_START_CLASSES = [
+  'col-start-1',
+  'col-start-2',
+  'col-start-3',
+  'col-start-4',
+  'col-start-5',
+  'col-start-6',
+  'col-start-7',
+] as const;
+
+const COL_SPAN_CLASSES = [
+  '',
+  'col-span-1',
+  'col-span-2',
+  'col-span-3',
+  'col-span-4',
+  'col-span-5',
+  'col-span-6',
+  'col-span-7',
+] as const;
+
+const BAR_BORDER_CLASSES: Partial<Record<EventCategory, string>> = {
+  school_holiday: 'border-amber-300/80 dark:border-amber-700/70',
+  inset: 'border-orange-300/80 dark:border-orange-700/70',
+  bank_holiday: 'border-teal-300/80 dark:border-teal-700/70',
+};
 
 const NAV_ITEMS: Array<{
   id: KitchenSection;
@@ -869,16 +902,18 @@ export function KitchenDisplayView({
     [monthCursor.year, monthCursor.month]
   );
 
-  const monthBuckets = useMemo(() => {
+  const { monthBuckets, monthWeeksData } = useMemo(() => {
+    const emptyBuckets = new Map<
+      string,
+      { occs: ExpandedEventOccurrence[]; rems: ReminderNote[]; officialBankHol: string | null }
+    >();
     if (boardTab !== 'month' || monthCells.length === 0) {
-      return new Map<
-        string,
-        { occs: ExpandedEventOccurrence[]; rems: ReminderNote[]; officialBankHol: string | null }
-      >();
+      return { monthBuckets: emptyBuckets, monthWeeksData: [] };
     }
     const gridStart = monthCells[0].iso;
     const gridEnd = monthCells[monthCells.length - 1].iso;
     const occs = expandEventsInRange(events, gridStart, gridEnd);
+    const multiDayHolidays = occs.filter(isMultiDayHolidayOccurrence);
     const map = new Map<
       string,
       { occs: ExpandedEventOccurrence[]; rems: ReminderNote[]; officialBankHol: string | null }
@@ -917,7 +952,22 @@ export function KitchenDisplayView({
         officialBankHol: !hasBankHol ? bankHolidayByDate.get(cell.iso) || null : null,
       });
     }
-    return map;
+
+    const weeks: Array<{
+      key: string;
+      cells: MonthGridCell[];
+      holidayLayout: ReturnType<typeof buildWeekHolidayLayout>;
+    }> = [];
+    for (let i = 0; i < monthCells.length; i += 7) {
+      const cells = monthCells.slice(i, i + 7);
+      weeks.push({
+        key: cells[0].iso,
+        cells,
+        holidayLayout: buildWeekHolidayLayout(cells, multiDayHolidays, 3),
+      });
+    }
+
+    return { monthBuckets: map, monthWeeksData: weeks };
   }, [boardTab, monthCells, events, reminders, bankHolidayByDate]);
 
   const selectedDayBucket = useMemo(() => {
@@ -2628,209 +2678,344 @@ export function KitchenDisplayView({
                       </div>
                     ))}
                   </div>
-                  <div className="flex-1 min-h-0 grid grid-cols-7 grid-rows-6 divide-x divide-y divide-[#ECE6D6] dark:divide-[#223250]">
-                    {monthCells.map((cell) => {
-                      const isToday = cell.iso === todayISO;
-                      const isSelected = cell.iso === selectedMonthDay;
-                      const weekend = isWeekendISO(cell.iso);
-                      const bucket = monthBuckets.get(cell.iso);
-                      const occs = bucket?.occs || [];
-                      const rems = bucket?.rems || [];
-                      const cellExtras = monthExtrasMap.get(cell.iso);
-                      const cellPe = groupPeKitForDay(rems, cellExtras?.peKit, profileMap);
-                      const cellOtherRems = cellPe.otherReminders;
-                      const bankHol = bucket?.officialBankHol;
-                      const holOcc = occs.find((o) => HOLIDAY_CATS.has(o.event.category));
-                      const regularOccs = occs.filter((o) => !HOLIDAY_CATS.has(o.event.category));
-                      const lineCap = holOcc || bankHol ? 1 : 2;
-                      const totalRegularAndRems =
-                        regularOccs.length + cellOtherRems.length + (cellPe.peGroup ? 1 : 0);
-                      const extraCount =
-                        Math.max(0, totalRegularAndRems - lineCap) +
-                        Math.max(0, occs.filter((o) => HOLIDAY_CATS.has(o.event.category)).length - 1);
+                  <div className="flex-1 min-h-0 flex flex-col divide-y divide-[#ECE6D6] dark:divide-[#223250] overflow-y-auto sm:overflow-hidden">
+                    {monthWeeksData.map((week) => {
+                      const { cells, holidayLayout } = week;
 
                       return (
-                        <button
-                          key={cell.iso}
-                          type="button"
-                          onClick={() => setSelectedMonthDay(cell.iso)}
-                          aria-pressed={isSelected}
-                          aria-label={formatDayHeading(cell.iso, todayISO)}
-                          className={`min-h-[60px] p-1 sm:p-1.5 text-left flex flex-col gap-0.5 overflow-hidden transition-colors ${
-                            isSelected
-                              ? 'bg-brand-50/90 dark:bg-brand-950/60 ring-2 ring-inset ring-brand-700 dark:ring-gold-400 z-10'
-                              : weekend && cell.inCurrentMonth
-                                ? 'bg-[#FFFDF8] dark:bg-[#111A2B] hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45]'
-                                : cell.inCurrentMonth
-                                  ? 'bg-white dark:bg-[#152036] hover:bg-[#FDFBF5] dark:hover:bg-[#1C2A45]'
-                                  : 'bg-[#FDFBF5]/60 dark:bg-[#0D1422] hover:bg-[#F4EFE0]/70 dark:hover:bg-[#152036]'
-                          }`}
+                        <div
+                          key={week.key}
+                          className="relative flex-1 min-h-[60px] sm:min-h-0 flex flex-col"
                         >
-                          <div className="flex items-center justify-between gap-1 shrink-0">
-                            <span
-                              className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs tabular-nums ${
-                                isToday
-                                  ? 'bg-brand-700 dark:bg-gold-400 text-white dark:text-brand-950 font-extrabold'
-                                  : isSelected
-                                    ? 'text-brand-900 dark:text-gold-400 font-bold'
-                                    : cell.inCurrentMonth
-                                      ? 'text-stone-800 dark:text-stone-100 font-semibold'
-                                      : 'text-stone-400 dark:text-stone-600'
-                              }`}
-                            >
-                              {cell.dayNumber}
-                            </span>
-                            {occs.some((o) => o.event.childcareNeeded) && (
-                              <span
-                                title="Childcare cover needed"
-                                className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
-                              />
-                            )}
-                          </div>
-
-                          {/* Compact holiday ribbon inside cell */}
-                          {(bankHol || holOcc) && (
-                            <span
-                              className={`block truncate rounded px-1 py-0.5 text-[10px] leading-none font-medium shrink-0 ${
-                                holOcc
-                                  ? (CATEGORY_MAP[holOcc.event.category] || CATEGORY_MAP.school_holiday)
-                                      .bandClass
-                                  : CATEGORY_MAP.bank_holiday.bandClass
-                              }`}
-                            >
-                              {holOcc ? formatSchoolBreakLabel(holOcc) : bankHol}
-                            </span>
-                          )}
-
-                          {/* Mobile dot indicators */}
-                          {(regularOccs.length > 0 || cellOtherRems.length > 0 || cellPe.peGroup) && (
-                            <div className="sm:hidden flex flex-wrap items-center gap-0.5 pt-0.5">
-                              {regularOccs.slice(0, 3).map((o) => {
-                                const binKind = getBinCollectionKind(o.event);
-                                if (binKind) {
-                                  return (
-                                    <Trash2
-                                      key={o.occurrenceKey}
-                                      className={`w-3 h-3 ${
-                                        binKind === 'all_bins'
-                                          ? 'text-amber-600 dark:text-amber-400'
-                                          : 'text-emerald-600 dark:text-emerald-400'
-                                      }`}
-                                      aria-label={formatBinCollectionTitle(binKind)}
-                                    />
-                                  );
-                                }
-                                return o.event.category === 'birthday' ? (
-                                  <Cake
-                                    key={o.occurrenceKey}
-                                    className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400"
-                                  />
-                                ) : (
-                                  <span
-                                    key={o.occurrenceKey}
-                                    className={`w-1.5 h-1.5 rounded-full ${
-                                      isWorkRotaDayOff(o.event)
-                                        ? 'bg-stone-300 dark:bg-stone-600'
-                                        : CATEGORY_MAP[o.event.category]?.dotClass || 'bg-stone-400'
-                                    }`}
-                                  />
-                                );
-                              })}
-                              {cellOtherRems.slice(0, Math.max(0, 3 - regularOccs.length)).map((r) => (
-                                <span
-                                  key={r.id}
-                                  className="w-1.5 h-1.5 rounded-full bg-gold-500"
-                                />
-                              ))}
-                              {cellPe.peGroup &&
-                                regularOccs.length + cellOtherRems.length < 3 && (
-                                  <Shirt
-                                    className="w-2.5 h-2.5 text-emerald-700 dark:text-emerald-400"
-                                    aria-label={cellPe.peGroup.label}
-                                  />
-                                )}
-                            </div>
-                          )}
-
-                          {/* Tablet / Echo Show crisp text lines */}
-                          <div className="hidden sm:flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden">
-                            {regularOccs.slice(0, lineCap).map((o) => {
-                              const isBirthday = o.event.category === 'birthday';
-                              const isDayOff = isWorkRotaDayOff(o.event);
-                              const isStarred = isWorkRotaStarred(o.event);
-                              const binKind = getBinCollectionKind(o.event);
-                              const cat = CATEGORY_MAP[o.event.category] || CATEGORY_MAP.other;
+                          {/* Background 7-column clickable day cells */}
+                          <div className="grid grid-cols-7 divide-x divide-[#ECE6D6] dark:divide-[#223250] absolute inset-0">
+                            {cells.map((cell) => {
+                              const isSelected = cell.iso === selectedMonthDay;
+                              const weekend = isWeekendISO(cell.iso);
                               return (
-                                <div
-                                  key={o.occurrenceKey}
-                                  className={`flex items-center gap-1 min-w-0 leading-tight ${
-                                    isDayOff
-                                      ? 'text-stone-400 dark:text-stone-500'
-                                      : 'text-stone-800 dark:text-stone-100'
-                                  } ${isLarge ? 'text-xs' : 'text-[11px]'}`}
-                                >
-                                  {binKind ? (
-                                    <Trash2
-                                      className={`w-3 h-3 shrink-0 ${
-                                        binKind === 'all_bins'
-                                          ? 'text-amber-600 dark:text-amber-400'
-                                          : 'text-emerald-600 dark:text-emerald-400'
-                                      }`}
-                                      aria-hidden="true"
-                                    />
-                                  ) : isBirthday ? (
-                                    <Cake className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
-                                  ) : (
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                        isDayOff ? 'bg-stone-300 dark:bg-stone-600' : cat.dotClass
-                                      }`}
-                                    />
-                                  )}
-                                  <span className="truncate">
-                                    {!o.event.allDay && o.event.startTime
-                                      ? `${o.event.startTime} `
-                                      : ''}
-                                    {getCompactBoardTitle(o.event)}
-                                  </span>
-                                  {isStarred && (
-                                    <Star
-                                      className="w-2.5 h-2.5 shrink-0 text-amber-500 fill-amber-400"
-                                      aria-label="Updated shift"
-                                    />
-                                  )}
-                                </div>
+                                <button
+                                  key={cell.iso}
+                                  type="button"
+                                  onClick={() => setSelectedMonthDay(cell.iso)}
+                                  aria-pressed={isSelected}
+                                  aria-label={formatDayHeading(cell.iso, todayISO)}
+                                  className={`h-full w-full transition-colors focus-visible:z-20 ${
+                                    isSelected
+                                      ? 'bg-brand-50/90 dark:bg-brand-950/60 ring-2 ring-inset ring-brand-700 dark:ring-gold-400 z-[1]'
+                                      : weekend && cell.inCurrentMonth
+                                        ? 'bg-[#FFFDF8] dark:bg-[#111A2B] hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45]'
+                                        : cell.inCurrentMonth
+                                          ? 'bg-white dark:bg-[#152036] hover:bg-[#FDFBF5] dark:hover:bg-[#1C2A45]'
+                                          : 'bg-[#FDFBF5]/60 dark:bg-[#0D1422] hover:bg-[#F4EFE0]/70 dark:hover:bg-[#152036]'
+                                  }`}
+                                />
                               );
                             })}
-                            {regularOccs.length < lineCap &&
-                              cellOtherRems.slice(0, lineCap - regularOccs.length).map((r) => {
-                                const names = getAssignedNames(r.memberIds);
+                          </div>
+
+                          {/* Foreground content layer: day numbers -> spanning holiday bars -> single-day items */}
+                          <div className="relative z-10 pointer-events-none flex flex-col flex-1 min-h-0 pb-1">
+                            {/* Row A: Day numbers */}
+                            <div className="grid grid-cols-7 shrink-0">
+                              {cells.map((cell) => {
+                                const isToday = cell.iso === todayISO;
+                                const isSelected = cell.iso === selectedMonthDay;
+                                const occs = monthBuckets.get(cell.iso)?.occs || [];
                                 return (
                                   <div
-                                    key={r.id}
-                                    className="flex items-center gap-1 min-w-0 text-[10px] leading-tight text-stone-600 dark:text-stone-400 italic"
+                                    key={cell.iso}
+                                    className="px-1 sm:px-1.5 pt-1 pb-0.5 flex items-center justify-between gap-1"
                                   >
-                                    <span className="w-1.5 h-1.5 rounded-full bg-gold-500 shrink-0" />
-                                    <span className="truncate">
-                                      {names ? `${r.title} · ${names}` : r.title}
+                                    <span
+                                      className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs tabular-nums ${
+                                        isToday
+                                          ? 'bg-brand-700 dark:bg-gold-400 text-white dark:text-brand-950 font-extrabold'
+                                          : isSelected
+                                            ? 'text-brand-900 dark:text-gold-400 font-bold'
+                                            : cell.inCurrentMonth
+                                              ? 'text-stone-800 dark:text-stone-100 font-semibold'
+                                              : 'text-stone-400 dark:text-stone-600'
+                                      }`}
+                                    >
+                                      {cell.dayNumber}
                                     </span>
+                                    {occs.some((o) => o.event.childcareNeeded) && (
+                                      <span
+                                        title="Childcare cover needed"
+                                        className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                                      />
+                                    )}
                                   </div>
                                 );
                               })}
-                            {cellPe.peGroup &&
-                              regularOccs.length + cellOtherRems.length < lineCap && (
-                                <div className="flex items-center gap-1 min-w-0 text-[10px] leading-tight text-emerald-800 dark:text-emerald-300 font-medium">
-                                  <Shirt className="w-2.5 h-2.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                                  <span className="truncate">{cellPe.peGroup.label}</span>
-                                </div>
-                              )}
-                            {extraCount > 0 && (
-                              <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400 tabular-nums">
-                                +{extraCount} more
-                              </span>
+                            </div>
+
+                            {/* Row B: Continuous spanning bars for multi-day holidays (> 1 day) */}
+                            {holidayLayout.laneCount > 0 && (
+                              <div className="space-y-0.5 py-0.5 shrink-0">
+                                {Array.from({ length: holidayLayout.laneCount }, (_, laneIdx) => {
+                                  const laneSegs = holidayLayout.segments.filter(
+                                    (s) => s.lane === laneIdx
+                                  );
+                                  return (
+                                    <div key={laneIdx} className="grid grid-cols-7 items-center">
+                                      {laneSegs.map((seg) => {
+                                        const cat =
+                                          CATEGORY_MAP[seg.occ.event.category] ||
+                                          CATEGORY_MAP.school_holiday;
+                                        const borderTone =
+                                          BAR_BORDER_CLASSES[seg.occ.event.category] ||
+                                          'border-amber-300/80 dark:border-amber-700/70';
+                                        const isActiveRange =
+                                          selectedMonthDay >= seg.occ.startDate &&
+                                          selectedMonthDay <= seg.occ.endDate;
+
+                                        return (
+                                          <button
+                                            key={seg.id}
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (isActiveRange) {
+                                                onEditEvent(seg.occ.event);
+                                              } else {
+                                                setSelectedMonthDay(seg.firstVisibleISO);
+                                              }
+                                            }}
+                                            title={`${seg.occ.event.title} (${formatDateRange(seg.occ.startDate, seg.occ.endDate)})`}
+                                            className={`pointer-events-auto ${COL_START_CLASSES[seg.startCol]} ${COL_SPAN_CLASSES[seg.spanCols]} row-start-1 flex items-center text-left font-medium leading-none truncate transition-opacity hover:opacity-90 border-y ${
+                                              isLarge
+                                                ? 'h-[19px] sm:h-[22px] text-[10px] sm:text-xs'
+                                                : 'h-[17px] sm:h-[20px] text-[9px] sm:text-[11px]'
+                                            } ${borderTone} ${cat.bandClass} ${
+                                              seg.continuesLeft
+                                                ? 'rounded-l-none pl-1.5 ml-0 border-l-0'
+                                                : 'rounded-l-md pl-1.5 ml-1 border-l'
+                                            } ${
+                                              seg.continuesRight
+                                                ? 'rounded-r-none pr-1.5 mr-0 border-r-0'
+                                                : 'rounded-r-md pr-1.5 mr-1 border-r'
+                                            }`}
+                                          >
+                                            <span className="truncate">{seg.occ.event.title}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             )}
+
+                            {/* Row C: Single-day holidays, events, reminders & mobile indicators */}
+                            <div className="grid grid-cols-7 flex-1 min-h-0">
+                              {cells.map((cell) => {
+                                const bucket = monthBuckets.get(cell.iso);
+                                const occs = bucket?.occs || [];
+                                const covered = holidayLayout.coveredKeysByDay.get(cell.iso);
+                                const visibleOccs = occs.filter(
+                                  (o) => !covered?.has(o.occurrenceKey)
+                                );
+                                const rems = bucket?.rems || [];
+                                const cellExtras = monthExtrasMap.get(cell.iso);
+                                const cellPe = groupPeKitForDay(
+                                  rems,
+                                  cellExtras?.peKit,
+                                  profileMap
+                                );
+                                const cellOtherRems = cellPe.otherReminders;
+                                const bankHol = bucket?.officialBankHol;
+                                const singleDayHolOcc = visibleOccs.find((o) =>
+                                  HOLIDAY_CATS.has(o.event.category)
+                                );
+                                const regularOccs = visibleOccs.filter(
+                                  (o) => !HOLIDAY_CATS.has(o.event.category)
+                                );
+                                const lineCap =
+                                  singleDayHolOcc || bankHol
+                                    ? 1
+                                    : holidayLayout.laneCount >= 2
+                                      ? 1
+                                      : 2;
+                                const totalRegularAndRems =
+                                  regularOccs.length +
+                                  cellOtherRems.length +
+                                  (cellPe.peGroup ? 1 : 0);
+                                const extraCount =
+                                  Math.max(0, totalRegularAndRems - lineCap) +
+                                  Math.max(
+                                    0,
+                                    visibleOccs.filter((o) => HOLIDAY_CATS.has(o.event.category))
+                                      .length - 1
+                                  );
+
+                                return (
+                                  <div
+                                    key={cell.iso}
+                                    className="px-1 sm:px-1.5 pt-0.5 min-w-0 flex flex-col gap-0.5 overflow-hidden"
+                                  >
+                                    {/* Single-day holiday / inset / bank holiday ribbon inside cell below any spanning bar */}
+                                    {(bankHol || singleDayHolOcc) && (
+                                      <span
+                                        className={`block truncate rounded px-1 py-0.5 text-[10px] leading-none font-medium shrink-0 ${
+                                          singleDayHolOcc
+                                            ? (
+                                                CATEGORY_MAP[singleDayHolOcc.event.category] ||
+                                                CATEGORY_MAP.school_holiday
+                                              ).bandClass
+                                            : CATEGORY_MAP.bank_holiday.bandClass
+                                        }`}
+                                      >
+                                        {singleDayHolOcc
+                                          ? formatSchoolBreakLabel(singleDayHolOcc)
+                                          : bankHol}
+                                      </span>
+                                    )}
+
+                                    {/* Mobile dot indicators */}
+                                    {(regularOccs.length > 0 ||
+                                      cellOtherRems.length > 0 ||
+                                      cellPe.peGroup) && (
+                                      <div className="sm:hidden flex flex-wrap items-center gap-0.5 pt-0.5">
+                                        {regularOccs.slice(0, 3).map((o) => {
+                                          const binKind = getBinCollectionKind(o.event);
+                                          if (binKind) {
+                                            return (
+                                              <Trash2
+                                                key={o.occurrenceKey}
+                                                className={`w-3 h-3 ${
+                                                  binKind === 'all_bins'
+                                                    ? 'text-amber-600 dark:text-amber-400'
+                                                    : 'text-emerald-600 dark:text-emerald-400'
+                                                }`}
+                                                aria-label={formatBinCollectionTitle(binKind)}
+                                              />
+                                            );
+                                          }
+                                          return o.event.category === 'birthday' ? (
+                                            <Cake
+                                              key={o.occurrenceKey}
+                                              className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400"
+                                            />
+                                          ) : (
+                                            <span
+                                              key={o.occurrenceKey}
+                                              className={`w-1.5 h-1.5 rounded-full ${
+                                                isWorkRotaDayOff(o.event)
+                                                  ? 'bg-stone-300 dark:bg-stone-600'
+                                                  : CATEGORY_MAP[o.event.category]?.dotClass ||
+                                                    'bg-stone-400'
+                                              }`}
+                                            />
+                                          );
+                                        })}
+                                        {cellOtherRems
+                                          .slice(0, Math.max(0, 3 - regularOccs.length))
+                                          .map((r) => (
+                                            <span
+                                              key={r.id}
+                                              className="w-1.5 h-1.5 rounded-full bg-gold-500"
+                                            />
+                                          ))}
+                                        {cellPe.peGroup &&
+                                          regularOccs.length + cellOtherRems.length < 3 && (
+                                            <Shirt
+                                              className="w-2.5 h-2.5 text-emerald-700 dark:text-emerald-400"
+                                              aria-label={cellPe.peGroup.label}
+                                            />
+                                          )}
+                                      </div>
+                                    )}
+
+                                    {/* Tablet / Echo Show crisp text lines */}
+                                    <div className="hidden sm:flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden">
+                                      {regularOccs.slice(0, lineCap).map((o) => {
+                                        const isBirthday = o.event.category === 'birthday';
+                                        const isDayOff = isWorkRotaDayOff(o.event);
+                                        const isStarred = isWorkRotaStarred(o.event);
+                                        const binKind = getBinCollectionKind(o.event);
+                                        const cat =
+                                          CATEGORY_MAP[o.event.category] || CATEGORY_MAP.other;
+                                        return (
+                                          <div
+                                            key={o.occurrenceKey}
+                                            className={`flex items-center gap-1 min-w-0 leading-tight ${
+                                              isDayOff
+                                                ? 'text-stone-400 dark:text-stone-500'
+                                                : 'text-stone-800 dark:text-stone-100'
+                                            } ${isLarge ? 'text-xs' : 'text-[11px]'}`}
+                                          >
+                                            {binKind ? (
+                                              <Trash2
+                                                className={`w-3 h-3 shrink-0 ${
+                                                  binKind === 'all_bins'
+                                                    ? 'text-amber-600 dark:text-amber-400'
+                                                    : 'text-emerald-600 dark:text-emerald-400'
+                                                }`}
+                                                aria-hidden="true"
+                                              />
+                                            ) : isBirthday ? (
+                                              <Cake className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400 shrink-0" />
+                                            ) : (
+                                              <span
+                                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                  isDayOff
+                                                    ? 'bg-stone-300 dark:bg-stone-600'
+                                                    : cat.dotClass
+                                                }`}
+                                              />
+                                            )}
+                                            <span className="truncate">
+                                              {!o.event.allDay && o.event.startTime
+                                                ? `${o.event.startTime} `
+                                                : ''}
+                                              {getCompactBoardTitle(o.event)}
+                                            </span>
+                                            {isStarred && (
+                                              <Star
+                                                className="w-2.5 h-2.5 shrink-0 text-amber-500 fill-amber-400"
+                                                aria-label="Updated shift"
+                                              />
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                      {regularOccs.length < lineCap &&
+                                        cellOtherRems
+                                          .slice(0, lineCap - regularOccs.length)
+                                          .map((r) => {
+                                            const names = getAssignedNames(r.memberIds);
+                                            return (
+                                              <div
+                                                key={r.id}
+                                                className="flex items-center gap-1 min-w-0 text-[10px] leading-tight text-stone-600 dark:text-stone-400 italic"
+                                              >
+                                                <span className="w-1.5 h-1.5 rounded-full bg-gold-500 shrink-0" />
+                                                <span className="truncate">
+                                                  {names ? `${r.title} · ${names}` : r.title}
+                                                </span>
+                                              </div>
+                                            );
+                                          })}
+                                      {cellPe.peGroup &&
+                                        regularOccs.length + cellOtherRems.length < lineCap && (
+                                          <div className="flex items-center gap-1 min-w-0 text-[10px] leading-tight text-emerald-800 dark:text-emerald-300 font-medium">
+                                            <Shirt className="w-2.5 h-2.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                                            <span className="truncate">{cellPe.peGroup.label}</span>
+                                          </div>
+                                        )}
+                                      {extraCount > 0 && (
+                                        <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400 tabular-nums">
+                                          +{extraCount} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

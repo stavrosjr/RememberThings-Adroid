@@ -291,3 +291,57 @@ export const ACCESS_LINK_SECURITY_CASES: DirtyDozenCase[] = [
     expected: 'PERMISSION_DENIED',
   },
 ];
+
+export const WORKSPACE_ISOLATION_SECURITY_CASES: DirtyDozenCase[] = [
+  {
+    id: 16,
+    name: 'Outsider attempting blanket list or get on /families workspace',
+    operation: 'get',
+    path: '/families/fam_beta',
+    actor: { uid: 'outsider_1', emailVerified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 17,
+    name: 'Outsider attempting blind self-append to memberUids without access proof',
+    operation: 'update',
+    path: '/families/fam_beta',
+    actor: { uid: 'outsider_1', emailVerified: true },
+    payload: {
+      memberUids: ['owner_b', 'outsider_1'],
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 18,
+    name: 'Non-owner attempting to overwrite or delete another household invite code',
+    operation: 'delete',
+    path: '/invites/SECRETCODE1',
+    actor: { uid: 'outsider_1', emailVerified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 19,
+    name: 'Outsider attempting to overwrite another family timetable share snapshot',
+    operation: 'update',
+    path: '/timetableShares/AbCdEfGhIjKlMnOpQrStUvWxYz123456',
+    actor: { uid: 'outsider_1', emailVerified: true },
+    payload: {
+      active: false,
+      childName: 'Tampered',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 20,
+    name: 'Member attempting to self-promote access role to owner',
+    operation: 'update',
+    path: '/families/fam_alpha/access/parent_b',
+    actor: { uid: 'parent_b', emailVerified: true },
+    payload: {
+      role: 'owner',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];
+

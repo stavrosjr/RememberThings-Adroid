@@ -19,6 +19,13 @@
           "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
           "description": "Active household document ID, or empty string if not currently in a household."
         },
+        "familyId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Optional alias matching the active /families/{familyId} document ID for cross-app compatibility."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

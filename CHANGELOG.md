@@ -2,6 +2,18 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.31.0 — 19 Dec 2026 (Feature update)
+
+**Firestore query optimization, pagination, and security rules hardening**
+
+- Bounded subcollection listeners, added cursor pagination for saved letters and event expansion, batched related household/join/timetable/bin writes, added composite indexes (`firestore.indexes.json`), and hardened `firestore.rules` with strict membership isolation and field validation.
+
+## v1.30.1 — 19 Dec 2026 (Fix & polish)
+
+**Spanning holiday bars in Display mode Month view**
+
+- Matched Display mode Month view to phone mode so multi-day holidays render as continuous spanning bars across week rows instead of repeating on each day, while keeping single-day inset and bank holidays inside their day cells below the bar.
+
 ## v1.30.0 — 19 Dec 2026 (Feature update)
 
 **My Day parity & smart tab navigation for Show 8 and Tablet**
@@ -13,6 +25,12 @@ Archived release history moved from `src/data/changelog.ts`. The latest 10 relea
 **Show 8 & Tablet Display modes with scanner-free tabs**
 
 - Upgraded Kitchen Display with separate Echo Show 8 and Tablet presets (`?mode=display&preset=show8` / `preset=tablet`), compact side rail on landscape and bottom nav on portrait, dedicated tabs for Today, Month, School, Work, Hospital, Birthdays, and Reminders, streamlined single-row header with Add and Display controls popovers, and zero scanning triggers (including inside the Event editor when opened from Display mode).
+
+## v1.24.2 — 18 Dec 2026 (Fix & polish)
+
+**Fix duplicate bin collection date during bank-holiday shifted weeks**
+
+- Fixed weekly recycling projection to reuse any portal-confirmed bank-holiday shift in the same week (preventing an extra Friday collection alongside a shifted Sunday collection) and trimmed the Settings preview to the next 4 collections.
 
 ## v1.24.1 — 18 Dec 2026 (Fix & polish)
 
