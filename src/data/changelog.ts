@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.31.0';
+export const APP_VERSION = '1.33.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,27 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.33.0',
+    changeType: 'minor',
+    date: '21 Dec 2026',
+    title: 'Cached fallback mode & Firestore read/write optimization',
+    items: [
+      'Added automatic local snapshot caching (IndexedDB with localStorage fallback) for profiles, events, reminders, school timetables, work rotas, bin schedules, and hospital letter details (skipping heavy scan images), keeping the app usable when daily Firestore quota is reached.',
+      'Queued offline and quota-paused edits locally with optimistic UI updates, a quiet cached-mode banner, and a Retry sync action that flushes pending changes once cloud sync resumes.',
+      'Reduced Firestore reads and writes via fast household pointer resolution, incremental letter delta loading, isolated event pagination listeners, and no-op write guards.',
+    ],
+  },
+  {
+    version: '1.32.0',
+    changeType: 'minor',
+    date: '20 Dec 2026',
+    title: 'Private events hidden from Show & Display modes',
+    items: [
+      'Added a Private event toggle (isPrivate) in the event editor and Firestore rules so private events stay visible in the main household app while being excluded from Display mode (Show 8 & Tablet) and external companion Show apps.',
+      'Added a quick Private visibility toggle in the Calendar toolbar (saved per device) to show or hide private events on demand.',
+    ],
+  },
   {
     version: '1.31.0',
     changeType: 'minor',
@@ -116,15 +137,6 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Added multi-page hospital letter scanning (multi-select images, multi-page PDFs, and incremental Add page by file or camera up to 15 pages per letter) with all-page AI and offline text reading.',
       'Added an interactive page switcher, clickable page thumbnails, multi-page printing, per-page downloads, and the ability to append or remove extra pages on already saved letters.',
       'Indexed extracted letter text for full-text word and phrase search in Hospital, surfacing matching page numbers and text snippets right on archived letter cards.',
-    ],
-  },
-  {
-    version: '1.24.3',
-    changeType: 'patch',
-    date: '18 Dec 2026',
-    title: 'Plain descriptive form placeholders across the app',
-    items: [
-      'Replaced sample names, addresses, property IDs, and dummy examples in form placeholders and validation hints with plain labels while keeping saved household bin settings in Firestore.',
     ],
   },
 ];

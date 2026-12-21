@@ -59,7 +59,8 @@ export function KitchenSchoolPanel({
   onAddEvent,
   onEditEvent,
 }: KitchenSchoolPanelProps) {
-  const { profiles, events, timetables, publicBankHolidays } = useFamily();
+  const { profiles, events: allEvents, timetables, publicBankHolidays } = useFamily();
+  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
   const [subTab, setSubTab] = useState<SchoolTab>('timetable');
   const [weekMondayISO, setWeekMondayISO] = useState<string>(() => getMondayOfWeekISO(todayISO));
   const [selectedDay, setSelectedDay] = useState<TimetableDayNumber>(

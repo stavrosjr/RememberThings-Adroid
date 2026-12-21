@@ -134,10 +134,47 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+function extractErrorDetail(error: unknown): { code: string; detail: string } {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const trimmed = raw.trim();
+  let detail = trimmed;
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown; code?: unknown };
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        detail = parsed.error.trim();
+      }
+    } catch {
+      // keep raw message
+    }
+  }
+  return { code, detail };
+}
+
+export function isFirestoreQuotaError(error: unknown): boolean {
+  if (!error) return false;
+  const { code, detail } = extractErrorDetail(error);
+  const combined = `${code} ${detail}`.toLowerCase();
+  return (
+    combined.includes('quota exceeded') ||
+    combined.includes('resource-exhausted') ||
+    combined.includes('resource_exhausted') ||
+    combined.includes('free daily')
+  );
+}
+
 export function formatFirestoreUserError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
+
+  if (isFirestoreQuotaError(error)) {
+    return 'Daily cloud sync quota reached — changes are saved on this device and will sync when quota resets.';
+  }
 
   let detail = trimmed;
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
@@ -197,22 +234,30 @@ export function isClientCurrentlyOffline(): boolean {
   return false;
 }
 
-export async function testConnection(): Promise<void> {
+export type ConnectionCheckStatus = 'ok' | 'offline' | 'quota' | 'error';
+
+export async function testConnection(): Promise<ConnectionCheckStatus> {
   if (isClientCurrentlyOffline()) {
     scheduleOnlineConnectionCheck();
-    return;
+    return 'offline';
   }
 
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return 'ok';
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      return 'quota';
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         scheduleOnlineConnectionCheck();
-        return;
+        return 'offline';
       }
       console.error('Please check your Firebase configuration: the Firestore client is offline.');
+      return 'offline';
     }
+    return 'error';
   }
 }
 

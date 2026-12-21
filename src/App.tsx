@@ -13,7 +13,7 @@ const KitchenDisplayView = lazy(() => import('./components/KitchenDisplayView').
 import { LetterDetailView } from './components/LetterDetailView';
 const LetterScannerModal = lazy(() => import('./components/LetterScannerModal').then(m => ({ default: m.LetterScannerModal })));
 import { NotesView } from './components/NotesView';
-import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallControls';
+import { CachedModeBanner, OfflineIndicator, PWAInstallBanner } from './components/PWAInstallControls';
 import { QuickReminderModal } from './components/QuickReminderModal';
 const SchoolView = lazy(() => import('./components/SchoolView').then(m => ({ default: m.SchoolView })));
 import { SharedTimetableView } from './components/SharedTimetableView';
@@ -755,6 +755,7 @@ function WorkspaceShell() {
 
           <main className="flex-1 w-full max-w-[1400px] mx-auto px-safe pt-3.5 sm:pt-5 pb-[calc(5.25rem+var(--safe-bottom))] md:pb-[calc(2.5rem+var(--safe-bottom))]">
             <PWAInstallBanner />
+            <CachedModeBanner />
             {dataLoading ? (
               <div className="space-y-3.5 sm:space-y-4 py-2 sm:py-4">
                 <div className="h-14 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl animate-pulse" />
@@ -860,6 +861,7 @@ function WorkspaceShell() {
           editingEvent={editingEvent}
           defaultDate={defaultEventDate}
           defaultCategory={defaultEventCategory}
+          displayMode={kitchenDisplayOpen}
           onClose={dismissModalWithHistory}
           onViewLetterId={(lid) => openLetterScreen(lid, null)}
           onScanAndAttach={kitchenDisplayOpen ? undefined : (evt) => openScanner(evt)}

@@ -41,7 +41,8 @@ export function KitchenBirthdaysPanel({
   onAddEvent,
   onEditEvent,
 }: KitchenBirthdaysPanelProps) {
-  const { events, profiles } = useFamily();
+  const { events: allEvents, profiles } = useFamily();
+  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
   const [filter, setFilter] = useState<BirthdayFilter>('all');
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);

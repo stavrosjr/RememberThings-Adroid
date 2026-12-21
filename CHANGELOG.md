@@ -2,6 +2,18 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.33.0 — 21 Dec 2026 (Feature update)
+
+**Cached fallback mode & Firestore read/write optimization**
+
+- Added local IndexedDB snapshot caching for profiles, events, reminders, timetables, work rotas, bin schedules, and hospital letter details (omitting heavy scan images) so the app stays usable when daily Firestore quota is exhausted, plus local mutation queuing with a quiet cached-mode banner and Retry sync button, and Firestore read/write reductions across startup, listeners, and letter loading.
+
+## v1.32.0 — 20 Dec 2026 (Feature update)
+
+**Private events hidden from Show & Display modes**
+
+- Added a Private event toggle (`isPrivate`) in the event editor and Firestore rules so private events stay visible in the main household app while being excluded from Display mode and external companion Show apps, plus a quick Private visibility toggle in Calendar.
+
 ## v1.31.0 — 19 Dec 2026 (Feature update)
 
 **Firestore query optimization, pagination, and security rules hardening**
@@ -25,6 +37,12 @@ Archived release history moved from `src/data/changelog.ts`. The latest 10 relea
 **Show 8 & Tablet Display modes with scanner-free tabs**
 
 - Upgraded Kitchen Display with separate Echo Show 8 and Tablet presets (`?mode=display&preset=show8` / `preset=tablet`), compact side rail on landscape and bottom nav on portrait, dedicated tabs for Today, Month, School, Work, Hospital, Birthdays, and Reminders, streamlined single-row header with Add and Display controls popovers, and zero scanning triggers (including inside the Event editor when opened from Display mode).
+
+## v1.24.3 — 18 Dec 2026 (Fix & polish)
+
+**Plain descriptive form placeholders across the app**
+
+- Replaced sample names, addresses, property IDs, and dummy examples in form placeholders and validation hints with plain labels while keeping saved household bin settings in Firestore.
 
 ## v1.24.2 — 18 Dec 2026 (Fix & polish)
 

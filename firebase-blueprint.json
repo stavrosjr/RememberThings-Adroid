@@ -360,6 +360,10 @@
           "maxLength": 60,
           "description": "Optional NHS or clinic appointment reference number."
         },
+        "isPrivate": {
+          "type": "boolean",
+          "description": "When true, hides this event from Show/Display screens and companion Show apps while keeping it visible in the main household app."
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,

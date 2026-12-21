@@ -201,6 +201,7 @@ export interface FamilyEvent {
   notes: string;
   letterId: string;
   referenceNumber: string;
+  isPrivate?: boolean;
   createdBy: string;
 }
 

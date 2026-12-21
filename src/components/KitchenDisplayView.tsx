@@ -48,6 +48,7 @@ import {
 } from '../types';
 import { ErrorBoundary } from './ErrorBoundary';
 import { MemberAvatar, MemberAvatarStack } from './MemberAvatar';
+import { CachedModeBanner } from './PWAInstallControls';
 import { useWakeLock } from '../hooks/useWakeLock';
 import {
   addDaysISO,
@@ -283,7 +284,7 @@ export function KitchenDisplayView({
   const {
     household,
     profiles,
-    events,
+    events: allEvents,
     reminders,
     timetables,
     publicBankHolidays,
@@ -291,6 +292,7 @@ export function KitchenDisplayView({
     toggleReminderComplete,
     showToast,
   } = useFamily();
+  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
 
   const [clockBoundary, setClockBoundary] = useState<{ todayISO: string; isNight: boolean }>(() => {
     const d = new Date();
@@ -1432,6 +1434,7 @@ export function KitchenDisplayView({
 
           {/* Main display stage */}
           <main className="flex-1 min-h-0 px-safe pt-3 sm:pt-4 pb-[calc(4.75rem+var(--safe-bottom))] md:pb-[max(1rem,var(--safe-bottom))] flex flex-col">
+            <CachedModeBanner />
             {activeSection === 'today' ? (
               <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4">
                 {/* LEFT COLUMN: Today's Schedule + Due & Overdue Reminders */}

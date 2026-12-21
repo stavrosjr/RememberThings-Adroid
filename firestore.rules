@@ -353,7 +353,7 @@ service cloud.firestore {
           'householdId', 'title', 'category', 'startDate', 'endDate', 'allDay',
           'startTime', 'endTime', 'memberIds', 'location', 'clinician', 'recurrence',
           'recurrenceConfig', 'birthYear', 'childcareNeeded', 'checklist', 'sourceTag',
-          'sourceUrl', 'notes', 'letterId', 'referenceNumber', 'createdBy', 'createdAt', 'updatedAt'
+          'sourceUrl', 'notes', 'letterId', 'referenceNumber', 'isPrivate', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.householdId == workspaceId &&
         isValidId(data.householdId) &&
@@ -378,6 +378,7 @@ service cloud.firestore {
         data.notes is string && data.notes.size() <= 2000 &&
         (!('letterId' in data) || isValidOptionalId(data.letterId)) &&
         (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 60)) &&
+        (!('isPrivate' in data) || data.isPrivate is bool) &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -777,7 +778,7 @@ service cloud.firestore {
             'title', 'category', 'startDate', 'endDate', 'allDay', 'startTime', 'endTime',
             'memberIds', 'location', 'clinician', 'recurrence', 'recurrenceConfig',
             'birthYear', 'childcareNeeded', 'checklist', 'sourceTag', 'sourceUrl',
-            'notes', 'letterId', 'referenceNumber', 'updatedAt'
+            'notes', 'letterId', 'referenceNumber', 'isPrivate', 'updatedAt'
           ]) &&
           isFamilyMember(familyId);
         allow delete: if isVerifiedUser() && isValidId(familyId) && isValidId(eventId) && isFamilyMember(familyId);
@@ -1033,7 +1034,7 @@ service cloud.firestore {
             'title', 'category', 'startDate', 'endDate', 'allDay', 'startTime', 'endTime',
             'memberIds', 'location', 'clinician', 'recurrence', 'recurrenceConfig',
             'birthYear', 'childcareNeeded', 'checklist', 'sourceTag', 'sourceUrl',
-            'notes', 'letterId', 'referenceNumber', 'updatedAt'
+            'notes', 'letterId', 'referenceNumber', 'isPrivate', 'updatedAt'
           ]) &&
           isHouseholdMember(householdId);
         allow delete: if isVerifiedUser() && isValidId(householdId) && isValidId(eventId) && isHouseholdMember(householdId);

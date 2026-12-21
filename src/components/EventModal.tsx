@@ -117,6 +117,7 @@ interface EventModalProps {
   editingEvent: FamilyEvent | null;
   defaultDate?: string;
   defaultCategory?: EventCategory;
+  displayMode?: boolean;
   onClose: () => void;
   onViewLetterId?: (letterId: string) => void;
   onScanAndAttach?: (event: FamilyEvent | null) => void;
@@ -128,6 +129,7 @@ export function EventModal({
   editingEvent,
   defaultDate,
   defaultCategory,
+  displayMode = false,
   onClose,
   onViewLetterId,
   onScanAndAttach,
@@ -157,6 +159,7 @@ export function EventModal({
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [newCheckItem, setNewCheckItem] = useState('');
   const [notes, setNotes] = useState('');
+  const [isPrivate, setIsPrivate] = useState(false);
   const lastAutoBirthdayTitleRef = useRef('');
 
   // Recurrence draft state for inline custom interval & repeat count inputs
@@ -274,6 +277,7 @@ export function EventModal({
       setChildcareNeeded(Boolean(editingEvent.childcareNeeded));
       setChecklist(editingEvent.checklist || []);
       setNotes(editingEvent.notes || '');
+      setIsPrivate(Boolean(editingEvent.isPrivate));
       if (editingEvent.category === 'other') {
         const { id, customLabel } = resolveOtherSubtype(editingEvent.sourceTag);
         setOtherSubType(id);
@@ -317,6 +321,7 @@ export function EventModal({
       setChildcareNeeded(cat === 'inset');
       setChecklist([]);
       setNotes('');
+      setIsPrivate(false);
       setNewMemberRole(
         cat === 'school' || cat === 'school_holiday' || cat === 'inset' ? 'child' : 'other'
       );
@@ -690,6 +695,7 @@ export function EventModal({
           ? childcareNeeded
           : false,
       checklist: finalChecklist,
+      isPrivate,
       notes: notes.trim(),
     };
   };
@@ -1984,6 +1990,59 @@ export function EventModal({
               placeholder="Parking info, gift ideas, reference numbers, kit colours..."
               className="w-full pt-0.5 text-xs bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 resize-y focus:outline-none"
             />
+          </div>
+
+          {/* Private event (hide from Show / Display screens) */}
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white dark:bg-[#111A2B] border border-[#E3DCB8] dark:border-[#33486E] rounded-xl">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <svg
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  isPrivate
+                    ? 'text-brand-700 dark:text-gold-400'
+                    : 'text-stone-400 dark:text-stone-500'
+                }`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+                <line x1="2" x2="22" y1="2" y2="22" />
+              </svg>
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">
+                  Private event
+                </span>
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+                  {displayMode
+                    ? 'Hides from Show & Display screens immediately on save; stays visible in the main app.'
+                    : 'Hidden from Show & Display screens; stays visible in this app.'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isPrivate}
+              aria-label="Private event (hide from Show and Display screens)"
+              onClick={() => setIsPrivate((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
+                isPrivate
+                  ? 'bg-brand-700 dark:bg-gold-500'
+                  : 'bg-stone-300 dark:bg-[#2B3D5E]'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white dark:bg-[#0D1422] shadow-sm transition-transform ${
+                  isPrivate ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
           </div>
 
           {editingEvent?.sourceUrl && isSafeHttpUrl(editingEvent.sourceUrl) && (

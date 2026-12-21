@@ -14,6 +14,8 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Hospital,
   Loader2,
@@ -229,6 +231,24 @@ export function CalendarHomeView({
   const [selectedCategory, setSelectedCategory] = useState<EventCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showPrivate, setShowPrivate] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('rememberthings_calendar_show_private') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleShowPrivate = useCallback(() => {
+    setShowPrivate((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('rememberthings_calendar_show_private', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [expandedIngredients, setExpandedIngredients] = useState<Record<string, boolean>>({});
   const [expandedAgendaDays, setExpandedAgendaDays] = useState<Record<string, boolean>>({});
   const [calendarIngEditor, setCalendarIngEditor] = useState<{
@@ -329,6 +349,9 @@ export function CalendarHomeView({
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
+      if (!showPrivate && ev.isPrivate) {
+        return false;
+      }
       if (!matchesHouseholdFilter(ev.memberIds, activeSelectedMemberIds, profileMap)) {
         return false;
       }
@@ -346,7 +369,7 @@ export function CalendarHomeView({
         ev.notes.toLowerCase().includes(q)
       );
     });
-  }, [events, activeSelectedMemberIds, profileMap, selectedCategory, searchQuery]);
+  }, [events, showPrivate, activeSelectedMemberIds, profileMap, selectedCategory, searchQuery]);
 
   const filteredReminders = useMemo(() => {
     if (selectedCategory !== 'all') return [];
@@ -872,6 +895,28 @@ export function CalendarHomeView({
 
             <button
               type="button"
+              onClick={toggleShowPrivate}
+              aria-pressed={!showPrivate}
+              aria-label={showPrivate ? 'Hide private events' : 'Show private events'}
+              title={showPrivate ? 'Private events shown — tap to hide' : 'Private events hidden — tap to show'}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                !showPrivate
+                  ? 'bg-brand-50 dark:bg-brand-950/50 border-brand-300 dark:border-brand-700 text-brand-900 dark:text-gold-400'
+                  : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
+              }`}
+            >
+              {showPrivate ? (
+                <Eye className="w-4 h-4 shrink-0" />
+              ) : (
+                <EyeOff className="w-4 h-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {showPrivate ? 'Private' : 'Private hidden'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setFiltersOpen((o) => !o)}
               aria-expanded={filtersOpen}
               aria-label="Filter and search calendar"
@@ -899,17 +944,34 @@ export function CalendarHomeView({
         </div>
       </div>
 
-      {/* Quiet contextual line only when filtering to a subset of household members */}
-      {activeFilterSummary && (
-        <p className="text-xs text-stone-500 dark:text-stone-400 flex items-center justify-between gap-2 px-0.5">
-          <span>{activeFilterSummary}</span>
-          <button
-            type="button"
-            onClick={() => setSelectedMemberIds([])}
-            className="text-brand-700 dark:text-gold-400 font-medium hover:underline whitespace-nowrap shrink-0"
-          >
-            Show everyone
-          </button>
+      {/* Quiet contextual line when filtering members or hiding private events */}
+      {(activeFilterSummary || !showPrivate) && (
+        <p className="text-xs text-stone-500 dark:text-stone-400 flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <span>
+            {activeFilterSummary && !showPrivate
+              ? `${activeFilterSummary} · Private events hidden`
+              : activeFilterSummary || 'Private events hidden'}
+          </span>
+          <span className="flex items-center gap-3 shrink-0">
+            {!showPrivate && (
+              <button
+                type="button"
+                onClick={toggleShowPrivate}
+                className="text-brand-700 dark:text-gold-400 font-medium hover:underline whitespace-nowrap"
+              >
+                Show private
+              </button>
+            )}
+            {activeFilterSummary && (
+              <button
+                type="button"
+                onClick={() => setSelectedMemberIds([])}
+                className="text-brand-700 dark:text-gold-400 font-medium hover:underline whitespace-nowrap"
+              >
+                Show everyone
+              </button>
+            )}
+          </span>
         </p>
       )}
 

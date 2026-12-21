@@ -42,7 +42,8 @@ export function KitchenWorkPanel({
   onAddEvent,
   onEditEvent,
 }: KitchenWorkPanelProps) {
-  const { profiles, events, workRotas, theme } = useFamily();
+  const { profiles, events: allEvents, workRotas, theme } = useFamily();
+  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
   const isDark = theme === 'dark';
 
   const [monthCursor, setMonthCursor] = useState<{ year: number; month: number }>(() => {

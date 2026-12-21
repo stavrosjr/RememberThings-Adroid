@@ -89,6 +89,8 @@ export function LetterDetailView({
     profiles,
     letters,
     lettersLoaded,
+    quotaExceeded,
+    usingCachedData,
     loadLetters,
     getLetterById,
     getLetterPages,
@@ -162,21 +164,26 @@ export function LetterDetailView({
       setExtraPages([]);
       return;
     }
-    if (initialLetter && initialLetter.id === letterId) {
+    let cancelled = false;
+    if (initialLetter && initialLetter.id === letterId && (isSafeJpegDataUrl(initialLetter.imageDataUrl) || quotaExceeded)) {
       setLetter(initialLetter);
     } else {
-      const cached = letters.find((l) => l.id === letterId);
-      if (cached) {
+      const cached =
+        (initialLetter && initialLetter.id === letterId ? initialLetter : null) ||
+        letters.find((l) => l.id === letterId);
+      if (cached && (isSafeJpegDataUrl(cached.imageDataUrl) || quotaExceeded)) {
         setLetter(cached);
       } else {
-        let cancelled = false;
-        setLoading(true);
+        if (cached) {
+          setLetter(cached);
+        }
+        setLoading(!cached);
         void getLetterById(letterId)
           .then((found) => {
-            if (!cancelled) setLetter(found);
+            if (!cancelled && found) setLetter(found);
           })
           .catch(() => {
-            if (!cancelled) {
+            if (!cancelled && !cached) {
               setLetter(null);
               showToast('Could not load letter right now.', 'error');
             }
@@ -201,9 +208,10 @@ export function LetterDetailView({
       });
 
     return () => {
+      cancelled = true;
       pagesCancelled = true;
     };
-  }, [letterId, initialLetter, letters, getLetterById, getLetterPages, showToast]);
+  }, [letterId, initialLetter, letters, quotaExceeded, getLetterById, getLetterPages, showToast]);
 
   const { currentIndex, prevLetter, nextLetter } = useMemo(() => {
     if (!letterId || letters.length < 2) {
@@ -798,8 +806,17 @@ export function LetterDetailView({
                     </div>
                   </>
                 ) : (
-                  <div className="p-16 text-center text-xs text-stone-500">
-                    Preview image unavailable.
+                  <div className="p-10 sm:p-16 text-center space-y-1.5">
+                    <p className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                      {quotaExceeded || usingCachedData
+                        ? 'Scan image unavailable in cached mode'
+                        : 'Preview image unavailable.'}
+                    </p>
+                    {(quotaExceeded || usingCachedData) && (
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                        Letter details, dates, hospital info, reference numbers, and notes remain cached. Scan images reload once cloud sync resumes.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

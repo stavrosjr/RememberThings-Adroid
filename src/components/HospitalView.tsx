@@ -147,12 +147,10 @@ export function HospitalView({
   }, [focusRequest, events, todayISO]);
 
   useEffect(() => {
-    if (!lettersLoaded) {
-      void loadLetters().catch(() => {
-        showToast('Could not load saved letters right now.', 'error');
-      });
-    }
-  }, [lettersLoaded, loadLetters, showToast]);
+    void loadLetters().catch(() => {
+      showToast('Could not load saved letters right now.', 'error');
+    });
+  }, [loadLetters, showToast]);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
   const linkedEventIds = useMemo(() => new Set(events.map((e) => e.id)), [events]);

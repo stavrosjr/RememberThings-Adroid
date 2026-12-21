@@ -21,7 +21,8 @@ export function KitchenHospitalPanel({
   onAddEvent,
   onEditEvent,
 }: KitchenHospitalPanelProps) {
-  const { events, profiles, toggleEventChecklistItem, showToast } = useFamily();
+  const { events: allEvents, profiles, toggleEventChecklistItem, showToast } = useFamily();
+  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
   const [scope, setScope] = useState<'upcoming' | 'past'>('upcoming');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);

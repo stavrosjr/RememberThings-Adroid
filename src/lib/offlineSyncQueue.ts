@@ -1,5 +1,11 @@
 import { waitForPendingWrites } from 'firebase/firestore';
-import { db, formatFirestoreUserError, isClientCurrentlyOffline, testConnection } from './firebase';
+import {
+  db,
+  formatFirestoreUserError,
+  isClientCurrentlyOffline,
+  isFirestoreQuotaError,
+  testConnection,
+} from './firebase';
 
 const QUEUE_STORAGE_KEY = 'rememberthings_offline_queue_v1';
 const LAST_SYNC_STORAGE_KEY = 'rememberthings_last_sync_at_v1';
@@ -213,25 +219,25 @@ export function readOfflineLetterStats(householdId: string): OfflineLetterStats 
 }
 
 export const OFFLINE_SAVED_TOAST = 'Saved offline — will sync automatically when online';
+export const QUOTA_SAVED_TOAST = 'Cloud quota reached — saved locally to sync when quota resets';
 
 export interface CommitFirestoreWriteOptions {
   id?: string;
   label: string;
   timeoutMs?: number;
   onQueuedOffline?: () => void;
+  onQuotaExceeded?: (error: unknown) => Promise<void> | void;
 }
 
 /**
  * Wraps a Firestore mutation promise so UI actions never hang while offline
- * or on a dead mobile connection. Firestore's persistentLocalCache applies the
- * write to IndexedDB immediately; if offline (or the server ack is delayed),
- * we record a pending queue entry, return `{ queuedOffline: true }` cleanly,
- * and still surface any late rejection when the device reconnects.
+ * or on a dead mobile connection, and cleanly fall back to local queueing if
+ * Firestore's daily quota is reached.
  */
 export async function commitFirestoreWrite(
   writePromise: Promise<void>,
   options: CommitFirestoreWriteOptions
-): Promise<{ queuedOffline: boolean }> {
+): Promise<{ queuedOffline: boolean; queuedQuota?: boolean }> {
   const itemId = options.id || `write-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const timeoutMs = options.timeoutMs ?? 4500;
   let queued = false;
@@ -248,6 +254,10 @@ export async function commitFirestoreWrite(
       .catch((error) => {
         if (queued) {
           removeOfflineSyncItem(itemId);
+          if (isFirestoreQuotaError(error) && options.onQuotaExceeded) {
+            void Promise.resolve(options.onQuotaExceeded(error));
+            return;
+          }
           const msg = formatFirestoreUserError(
             error,
             `Could not sync "${options.label}" after reconnecting.`
@@ -265,7 +275,7 @@ export async function commitFirestoreWrite(
     return { queuedOffline: true };
   }
 
-  return new Promise<{ queuedOffline: boolean }>((resolve, reject) => {
+  return new Promise<{ queuedOffline: boolean; queuedQuota?: boolean }>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -288,14 +298,25 @@ export async function commitFirestoreWrite(
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
+        if (isFirestoreQuotaError(error) && options.onQuotaExceeded) {
+          void Promise.resolve(options.onQuotaExceeded(error))
+            .then(() => resolve({ queuedOffline: true, queuedQuota: true }))
+            .catch(() => reject(error));
+          return;
+        }
         reject(error);
       });
   });
 }
 
-export async function reconcileOnReconnect(): Promise<void> {
-  if (isClientCurrentlyOffline()) return;
-  await testConnection();
+export async function reconcileOnReconnect(opts?: {
+  skipProbe?: boolean;
+}): Promise<'ok' | 'offline' | 'quota' | 'error'> {
+  if (isClientCurrentlyOffline()) return 'offline';
+  const status = opts?.skipProbe ? 'ok' : await testConnection();
+  if (status === 'quota' || status === 'offline') {
+    return status;
+  }
   try {
     await Promise.race([
       waitForPendingWrites(db),
@@ -305,7 +326,10 @@ export async function reconcileOnReconnect(): Promise<void> {
     ]);
     clearOfflineFirestoreWrites();
     markSyncCompleted();
-  } catch {
+    return 'ok';
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return 'quota';
     // Keep queued items so the user can see pending sync state until writes confirm
+    return 'error';
   }
 }

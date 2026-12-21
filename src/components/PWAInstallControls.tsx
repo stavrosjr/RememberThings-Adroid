@@ -3,6 +3,7 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  CloudOff,
   Download,
   RefreshCw,
   Share,
@@ -310,6 +311,9 @@ export function DeviceNotificationsSection() {
     publicBankHolidays,
     offlineLetterStats,
     downloadAllLettersForOffline,
+    quotaExceeded,
+    pendingMutationCount,
+    retryCloudSync,
     showToast,
   } = useFamily();
   const isOnline = useOnlineStatus();
@@ -381,7 +385,7 @@ export function DeviceNotificationsSection() {
   const handleSyncNow = async () => {
     setSyncing(true);
     try {
-      await reconcileOnReconnect();
+      await retryCloudSync();
       const count = await reconcileLocalNotifications({
         events,
         reminders,
@@ -393,7 +397,9 @@ export function DeviceNotificationsSection() {
       });
       setScheduledCount(count);
       setLastSyncAt(getLastSyncTimestamp());
-      showToast('Device sync and reminder schedule updated.', 'success');
+      if (!quotaExceeded) {
+        showToast('Device sync and reminder schedule updated.', 'success');
+      }
     } catch {
       showToast('Could not reach cloud sync right now — cached data stays ready.', 'default');
     } finally {
@@ -655,10 +661,10 @@ export function DeviceNotificationsSection() {
             {isOnline ? 'Online' : 'Offline'}
             {cachedHolidaysCount > 0 ? ` · ${cachedHolidaysCount} bank holidays cached` : ''}
           </p>
-          {(queuedItems.length > 0 || lastSyncAt) && (
+          {(queuedItems.length + pendingMutationCount > 0 || lastSyncAt) && (
             <p>
-              {queuedItems.length > 0
-                ? `${queuedItems.length} item${queuedItems.length === 1 ? '' : 's'} queued for reconnect`
+              {queuedItems.length + pendingMutationCount > 0
+                ? `${queuedItems.length + pendingMutationCount} item${queuedItems.length + pendingMutationCount === 1 ? '' : 's'} queued to sync`
                 : `Last synced ${new Date(lastSyncAt!).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -704,10 +710,72 @@ export function DeviceNotificationsSection() {
 }
 
 /**
+ * Quiet cached-mode banner shown when the daily Firestore quota is exhausted
+ * or queued edits are waiting for cloud sync to resume.
+ */
+export function CachedModeBanner({ className = '' }: { className?: string }) {
+  const {
+    quotaExceeded,
+    pendingMutationCount,
+    syncingRetry,
+    lastSnapshotAt,
+    retryCloudSync,
+  } = useFamily();
+  const isOnline = useOnlineStatus();
+
+  if (!quotaExceeded && !(isOnline && pendingMutationCount > 0)) {
+    return null;
+  }
+
+  const cachedTimeLabel = lastSnapshotAt
+    ? new Date(lastSnapshotAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : '';
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`mb-3.5 rounded-2xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 no-print ${className}`}
+    >
+      <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+        <CloudOff
+          className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-300 mt-0.5 sm:mt-0"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 text-xs text-amber-950 dark:text-amber-100">
+          <p className="font-semibold leading-snug">
+            {quotaExceeded
+              ? 'Daily cloud sync limit reached — showing cached data'
+              : `${pendingMutationCount} queued ${pendingMutationCount === 1 ? 'change' : 'changes'} waiting to sync`}
+          </p>
+          <p className="text-[11px] text-amber-800 dark:text-amber-200/90 tabular-nums leading-snug">
+            {pendingMutationCount > 0
+              ? `${pendingMutationCount} ${pendingMutationCount === 1 ? 'edit' : 'edits'} saved locally and queued to sync`
+              : 'Events, reminders, and letter details stay available; edits queue locally'}
+            {cachedTimeLabel ? ` · Cached ${cachedTimeLabel}` : ''}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        disabled={syncingRetry || !isOnline}
+        onClick={() => void retryCloudSync()}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-semibold text-amber-950 dark:text-amber-100 bg-white/85 dark:bg-[#152036] border border-amber-300/90 dark:border-amber-700/70 hover:bg-white dark:hover:bg-[#1C2A45] disabled:opacity-55 rounded-xl transition-colors whitespace-nowrap shrink-0"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 ${syncingRetry ? 'animate-spin' : ''}`} aria-hidden="true" />
+        <span>{syncingRetry ? 'Checking…' : 'Retry sync'}</span>
+      </button>
+    </div>
+  );
+}
+
+/**
  * Quiet offline notice displayed only while the device reports no network connection.
  */
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const { pendingMutationCount } = useFamily();
   const [pendingCount, setPendingCount] = useState(() => getOfflineQueue().length);
 
   useEffect(() => {
@@ -715,6 +783,8 @@ export function OfflineIndicator() {
   }, []);
 
   if (isOnline) return null;
+
+  const totalQueued = pendingCount + pendingMutationCount;
 
   return (
     <div
@@ -724,11 +794,12 @@ export function OfflineIndicator() {
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-400 dark:text-amber-700" aria-hidden="true" />
       <span>
-        {pendingCount > 0
-          ? `Offline — cached view (${pendingCount} queued to sync)`
+        {totalQueued > 0
+          ? `Offline — cached view (${totalQueued} queued to sync)`
           : 'Offline — showing cached view'}
       </span>
     </div>
   );
 }
+
 
