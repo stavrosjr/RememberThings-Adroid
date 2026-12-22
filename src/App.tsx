@@ -744,7 +744,7 @@ function WorkspaceShell() {
             onSelectView={navigateToView}
             onAddEvent={() => openAddEvent()}
             onAddReminder={() => openAddReminder()}
-            onAddBirthday={() => openAddEvent({ category: 'birthday' })}
+            onAddBirthday={() => openAddEvent({ category: 'occasion' })}
             onScanLetter={() => openScanner(null)}
             onImportWorkRota={() => openWorkRota()}
             onOpenGoogleCalendar={() => openGoogleCalendar(null)}

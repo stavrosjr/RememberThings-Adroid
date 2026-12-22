@@ -40,6 +40,7 @@ import {
   formatBirthdayDisplayTitle,
   getCustomShiftBadgeStyle,
   getOtherSubtypeDisplay,
+  isBirthdayCategory,
   isImmediateHouseholdRole,
   isPresetMemberColor,
   matchesHouseholdFilter,
@@ -466,8 +467,8 @@ export function CalendarHomeView({
         .filter((o) => o.startDate <= cell.iso && o.endDate >= cell.iso && filterOccForDay(o, cell.iso))
         .sort((a, b) => {
           // Put birthdays near the top of single-day items so cake icons are visible immediately
-          if (a.event.category === 'birthday' && b.event.category !== 'birthday') return -1;
-          if (a.event.category !== 'birthday' && b.event.category === 'birthday') return 1;
+          if (isBirthdayCategory(a.event.category) && !isBirthdayCategory(b.event.category)) return -1;
+          if (!isBirthdayCategory(a.event.category) && isBirthdayCategory(b.event.category)) return 1;
           const aOff = isWorkRotaDayOff(a.event);
           const bOff = isWorkRotaDayOff(b.event);
           if (aOff !== bOff) return aOff ? 1 : -1;
@@ -542,8 +543,8 @@ export function CalendarHomeView({
       const dayOccs = occs
         .filter((o) => o.startDate <= iso && o.endDate >= iso && filterOccForDay(o, iso))
         .sort((a, b) => {
-          if (a.event.category === 'birthday' && b.event.category !== 'birthday') return -1;
-          if (a.event.category !== 'birthday' && b.event.category === 'birthday') return 1;
+          if (isBirthdayCategory(a.event.category) && !isBirthdayCategory(b.event.category)) return -1;
+          if (!isBirthdayCategory(a.event.category) && isBirthdayCategory(b.event.category)) return 1;
           const aOff = isWorkRotaDayOff(a.event);
           const bOff = isWorkRotaDayOff(b.event);
           if (aOff !== bOff) return aOff ? 1 : -1;
@@ -1069,7 +1070,7 @@ export function CalendarHomeView({
                       : 'bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-300 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
                   }`}
                 >
-                  {cat.id === 'birthday' ? (
+                  {isBirthdayCategory(cat.id) ? (
                     <Cake
                       className={`w-3 h-3 shrink-0 ${
                         active ? 'text-current' : 'text-fuchsia-700 dark:text-fuchsia-400'
@@ -1269,7 +1270,7 @@ export function CalendarHomeView({
                               {totalCellItems > 0 && (
                                 <div className="sm:hidden flex flex-wrap items-center gap-1 pt-0.5">
                                   {cellOccs.slice(0, 4).map((o) => {
-                                    if (o.event.category === 'birthday') {
+                                    if (isBirthdayCategory(o.event.category)) {
                                       return (
                                         <Cake
                                           key={o.occurrenceKey}
@@ -1351,7 +1352,7 @@ export function CalendarHomeView({
                               {totalCellItems > 0 && (
                                 <div className="hidden sm:flex flex-col gap-0.5 w-full min-w-0">
                                   {cellOccs.slice(0, desktopLineCap).map((o) => {
-                                    const isBirthday = o.event.category === 'birthday';
+                                    const isBirthday = isBirthdayCategory(o.event.category);
                                     const isHealth = o.event.category === 'health';
                                     const binKind = getBinCollectionKind(o.event);
                                     const workMeta = getWorkShiftAppearance(o.event);
@@ -1776,7 +1777,7 @@ export function CalendarHomeView({
                     {selectedDayDetails.occs.map((occ) => {
                       const ev = occ.event;
                       const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
-                      const isBirthday = ev.category === 'birthday';
+                      const isBirthday = isBirthdayCategory(ev.category);
                       const isHealth = ev.category === 'health';
                       const binKind = getBinCollectionKind(ev);
                       const workMeta = getWorkShiftAppearance(ev);
@@ -2289,7 +2290,7 @@ export function CalendarHomeView({
                         )}
                         {day.occs.map((occ) => {
                           const ev = occ.event;
-                          const isBirthday = ev.category === 'birthday';
+                          const isBirthday = isBirthdayCategory(ev.category);
                           const isHealth = ev.category === 'health';
                           const binKind = getBinCollectionKind(ev);
                           const workMeta = getWorkShiftAppearance(ev);
@@ -2631,7 +2632,7 @@ export function CalendarHomeView({
                   <div className="space-y-1.5">
                     {group.occs.map((occ) => {
                       const ev = occ.event;
-                      const isBirthday = ev.category === 'birthday';
+                      const isBirthday = isBirthdayCategory(ev.category);
                       const isHealth = ev.category === 'health';
                       const binKind = getBinCollectionKind(ev);
                       const workMeta = getWorkShiftAppearance(ev);

@@ -1,6 +1,7 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications';
 import type { AppView, AppointmentLetter, FamilyEvent, FamilyProfile, ReminderNote, SchoolTimetable } from '../types';
+import { isBirthdayCategory } from '../data/categories';
 import { BIN_REMINDER_ID, isBinCollectionEvent } from '../utils/binCollectionUtils';
 import { addDaysISO, getTodayISO, parseISODate } from '../utils/dateUtils';
 import { expandSingleEventOccurrences } from '../utils/recurrenceUtils';
@@ -349,7 +350,7 @@ export function buildDailyTimelineSummary(params: {
           detail: event.location || undefined,
           kind: 'school-gear',
         });
-      } else if (event.category === 'birthday') {
+      } else if (isBirthdayCategory(event.category)) {
         entries.push({
           timeMinutes: -1, // Highlight birthdays at the very top of the day
           displayTime: '🎂',
@@ -688,7 +689,7 @@ export async function reconcileLocalNotifications(params: {
         const eveTitle =
           event.category === 'health'
             ? `Tomorrow: ${event.title}`
-            : event.category === 'birthday'
+            : isBirthdayCategory(event.category)
               ? `Birthday tomorrow: ${event.title}`
               : `Tomorrow: ${event.title}`;
         const eveBody = `${occDate}${timeLabel}${placeNote}`;
@@ -723,7 +724,7 @@ export async function reconcileLocalNotifications(params: {
         pushCandidate(
           `evt_am_${occ.occurrenceKey}`,
           morningFire,
-          event.category === 'birthday' ? `Today's birthday: ${event.title}` : `Today: ${event.title}`,
+          isBirthdayCategory(event.category) ? `Today's birthday: ${event.title}` : `Today: ${event.title}`,
           `${event.category === 'inset' ? 'Inset day / no school' : 'All day'}${placeNote}`,
           tapPayload
         );

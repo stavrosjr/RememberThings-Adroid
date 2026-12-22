@@ -2,6 +2,18 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.33.2 — 21 Dec 2026 (Fix & polish)
+
+**Rename birthday event selector to Occasion**
+
+- Renamed the Birthday event category selector to Occasion (`occasion`) with full backwards compatibility for existing `birthday` records across the app and `firestore.rules`.
+
+## v1.33.1 — 21 Dec 2026 (Fix & polish)
+
+**Fix permission errors when adding birthdays, events & reminders**
+
+- Removed client-only `id` fields from new Firestore event, holiday batch, work shift, and reminder payloads so security rules accept them, and formatted quick-add birthday errors cleanly without raw JSON overflow.
+
 ## v1.33.0 — 21 Dec 2026 (Feature update)
 
 **Cached fallback mode & Firestore read/write optimization**

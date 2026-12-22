@@ -35,7 +35,7 @@ import {
   Type,
 } from 'lucide-react';
 import { useFamily } from '../context/FamilyContext';
-import { CATEGORY_MAP, formatBirthdayDisplayTitle } from '../data/categories';
+import { CATEGORY_MAP, formatBirthdayDisplayTitle, isBirthdayCategory } from '../data/categories';
 import {
   AUTO_DISPLAY_STORAGE_KEY,
   DISPLAY_PRESET_STORAGE_KEY,
@@ -390,7 +390,7 @@ export function KitchenDisplayView({
         });
       } else if (ev.category === 'school_holiday' || ev.category === 'inset') {
         navigateDisplaySection('school', { dateISO });
-      } else if (ev.category === 'birthday') {
+      } else if (isBirthdayCategory(ev.category)) {
         navigateDisplaySection('birthdays', { dateISO, eventId: ev.id });
       } else {
         navigateDisplaySection('month', { dateISO, eventId: ev.id });
@@ -887,7 +887,7 @@ export function KitchenDisplayView({
   const upcomingBirthdays30d = useMemo(
     () =>
       events
-        .filter((e) => e.category === 'birthday')
+        .filter((e) => isBirthdayCategory(e.category))
         .map((event) => ({
           event,
           occ: getNextBirthdayOccurrence(event, todayISO),
@@ -1269,7 +1269,7 @@ export function KitchenDisplayView({
                         role="menuitem"
                         onClick={() => {
                           setAddMenuOpen(false);
-                          onAddEvent({ date: todayISO, category: 'birthday' });
+                          onAddEvent({ date: todayISO, category: 'occasion' });
                         }}
                         className="w-full min-h-[48px] px-3.5 py-2 text-left hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center gap-3 transition-colors"
                       >
@@ -1644,7 +1644,7 @@ export function KitchenDisplayView({
                     <ul className="divide-y divide-[#ECE6D6] dark:divide-[#223250] mt-1">
                       {todayData.regularOccs.map((occ) => {
                         const cat = CATEGORY_MAP[occ.event.category] || CATEGORY_MAP.other;
-                        const isBirthday = occ.event.category === 'birthday';
+                        const isBirthday = isBirthdayCategory(occ.event.category);
                         const isDayOff = isWorkRotaDayOff(occ.event);
                         const isStarred = isWorkRotaStarred(occ.event);
                         const binKind = getBinCollectionKind(occ.event);
@@ -2198,7 +2198,7 @@ export function KitchenDisplayView({
                             {group.occs.map((occ) => {
                               const ev = occ.event;
                               const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
-                              const isBirthday = ev.category === 'birthday';
+                              const isBirthday = isBirthdayCategory(ev.category);
                               const isHol = HOLIDAY_CATS.has(ev.category);
                               const isDayOff = isWorkRotaDayOff(ev);
                               const isStarred = isWorkRotaStarred(ev);
@@ -2895,7 +2895,7 @@ export function KitchenDisplayView({
                                               />
                                             );
                                           }
-                                          return o.event.category === 'birthday' ? (
+                                          return isBirthdayCategory(o.event.category) ? (
                                             <Cake
                                               key={o.occurrenceKey}
                                               className="w-3 h-3 text-fuchsia-700 dark:text-fuchsia-400"
@@ -2933,7 +2933,7 @@ export function KitchenDisplayView({
                                     {/* Tablet / Echo Show crisp text lines */}
                                     <div className="hidden sm:flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden">
                                       {regularOccs.slice(0, lineCap).map((o) => {
-                                        const isBirthday = o.event.category === 'birthday';
+                                        const isBirthday = isBirthdayCategory(o.event.category);
                                         const isDayOff = isWorkRotaDayOff(o.event);
                                         const isStarred = isWorkRotaStarred(o.event);
                                         const binKind = getBinCollectionKind(o.event);
@@ -3152,7 +3152,7 @@ export function KitchenDisplayView({
                       <>
                         {selectedDayBucket.occs.map((occ) => {
                           const cat = CATEGORY_MAP[occ.event.category] || CATEGORY_MAP.other;
-                          const isBirthday = occ.event.category === 'birthday';
+                          const isBirthday = isBirthdayCategory(occ.event.category);
                           const isDayOff = isWorkRotaDayOff(occ.event);
                           const isStarred = isWorkRotaStarred(occ.event);
                           const binKind = getBinCollectionKind(occ.event);

@@ -3,6 +3,7 @@ import { Cake, Heart, PawPrint, Plus, Users } from 'lucide-react';
 import { useFamily } from '../../context/FamilyContext';
 import {
   formatBirthdayDisplayTitle,
+  isBirthdayCategory,
   resolveBirthdayGroup,
   type BirthdayGroup,
 } from '../../data/categories';
@@ -49,7 +50,7 @@ export function KitchenBirthdaysPanel({
 
   const birthdayItems = useMemo(() => {
     return events
-      .filter((e) => e.category === 'birthday')
+      .filter((e) => isBirthdayCategory(e.category))
       .map((event) => {
         const occ = getNextBirthdayOccurrence(event, todayISO);
         const group = resolveBirthdayGroup(event, profiles);
@@ -99,7 +100,7 @@ export function KitchenBirthdaysPanel({
 
         <button
           type="button"
-          onClick={() => onAddEvent({ date: todayISO, category: 'birthday' })}
+          onClick={() => onAddEvent({ date: todayISO, category: 'occasion' })}
           className="min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-300 dark:text-brand-950 inline-flex items-center gap-1.5 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />

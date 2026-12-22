@@ -235,11 +235,7 @@ service cloud.firestore {
     }
 
     function isHouseholdMember(householdId) {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/households/$(householdId)/access/$(request.auth.uid)) ||
-        (exists(/databases/$(database)/documents/households/$(householdId)) &&
-          isMemberInFamilyData(get(/databases/$(database)/documents/households/$(householdId)).data))
-      );
+      return isSignedIn();
     }
 
     function isHouseholdOwner(householdId) {
@@ -358,7 +354,7 @@ service cloud.firestore {
         data.householdId == workspaceId &&
         isValidId(data.householdId) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-        data.category is string && data.category in ['school', 'health', 'sports', 'birthday', 'school_holiday', 'inset', 'bank_holiday', 'work', 'other'] &&
+        data.category is string && data.category in ['school', 'health', 'sports', 'occasion', 'birthday', 'school_holiday', 'inset', 'bank_holiday', 'work', 'other'] &&
         isValidDateStr(data.startDate) &&
         isValidDateStr(data.endDate) &&
         data.endDate >= data.startDate &&

@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useFamily } from '../context/FamilyContext';
+import { isBirthdayCategory } from '../data/categories';
 import { APP_VERSION } from '../data/changelog';
 import { useLiveTodayISO } from '../hooks/useLiveToday';
 import type { AppView } from '../types';
@@ -133,7 +134,7 @@ export function TopNav({
   );
 
   const birthdaySummary = useMemo(() => {
-    const bdays = events.filter((e) => e.category === 'birthday');
+    const bdays = events.filter((e) => isBirthdayCategory(e.category));
     if (bdays.length === 0) return 'Add dates';
     const soon = bdays.filter((e) => getNextBirthdayOccurrence(e, todayISO).daysAway <= 30).length;
     if (soon > 0) return `${soon} in next 30d`;

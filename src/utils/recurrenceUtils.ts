@@ -10,6 +10,7 @@ import {
   type ReminderNote,
   type WeekdayCode,
 } from '../types';
+import { isBirthdayCategory } from '../data/categories';
 
 export interface WeekdayItem {
   code: WeekdayCode;
@@ -355,7 +356,7 @@ export function expandSingleEventOccurrences(
   const durationDays = Math.max(0, diffDays(event.startDate, cleanEnd));
 
   const effectiveRule: RecurrenceRule =
-    event.category === 'birthday' && event.recurrence === 'none'
+    isBirthdayCategory(event.category) && event.recurrence === 'none'
       ? 'yearly'
       : coerceRecurrenceRule(event.recurrence);
 
@@ -376,7 +377,7 @@ export function expandSingleEventOccurrences(
 
   const spec = resolveEffectiveRecurrence(
     effectiveRule,
-    event.category === 'birthday' ? null : event.recurrenceConfig,
+    isBirthdayCategory(event.category) ? null : event.recurrenceConfig,
     event.startDate
   );
   if (!spec) return [];
@@ -544,7 +545,7 @@ export function expandSingleEventOccurrences(
   const monthPart = Number(event.startDate.slice(5, 7));
   const dayPart = Number(event.startDate.slice(8, 10));
 
-  if (event.category === 'birthday' && spec.interval === 1 && spec.endType === 'never') {
+  if (isBirthdayCategory(event.category) && spec.interval === 1 && spec.endType === 'never') {
     for (let y = winStartYear; y <= winEndYear; y++) {
       const lastDay = new Date(y, monthPart, 0).getDate();
       const cursor = toISO(new Date(y, monthPart - 1, Math.min(dayPart, lastDay)));

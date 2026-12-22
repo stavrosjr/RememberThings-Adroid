@@ -15,6 +15,7 @@ import {
   formatOtherSubtypeTag,
   formatSinglePersonEventTitle,
   getContrastTextColor,
+  isBirthdayCategory,
   isPresetMemberColor,
   isSelectablePillRole,
   normalizeHexColor,
@@ -78,6 +79,10 @@ const CATEGORY_CHIP_THEME: Record<
   sports: {
     idle: 'bg-emerald-50/90 text-emerald-900 border-emerald-200/80 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800/60 dark:hover:bg-emerald-950/65',
     active: 'bg-emerald-100 text-emerald-950 border-emerald-500 ring-1 ring-emerald-500/35 font-semibold dark:bg-emerald-900/70 dark:text-emerald-50 dark:border-emerald-400',
+  },
+  occasion: {
+    idle: 'bg-fuchsia-50/90 text-fuchsia-900 border-fuchsia-200/80 hover:bg-fuchsia-100/80 dark:bg-fuchsia-950/40 dark:text-fuchsia-200 dark:border-fuchsia-800/60 dark:hover:bg-fuchsia-950/65',
+    active: 'bg-fuchsia-100 text-fuchsia-950 border-fuchsia-500 ring-1 ring-fuchsia-500/35 font-semibold dark:bg-fuchsia-900/70 dark:text-fuchsia-50 dark:border-fuchsia-400',
   },
   birthday: {
     idle: 'bg-fuchsia-50/90 text-fuchsia-900 border-fuchsia-200/80 hover:bg-fuchsia-100/80 dark:bg-fuchsia-950/40 dark:text-fuchsia-200 dark:border-fuchsia-800/60 dark:hover:bg-fuchsia-950/65',
@@ -262,7 +267,7 @@ export function EventModal({
       setRecurrenceConfig(editingEvent.recurrenceConfig ?? null);
       setBirthYear(editingEvent.birthYear ? String(editingEvent.birthYear) : '');
       const inferredBirthdayName =
-        editingEvent.category === 'birthday' && editingEvent.sourceTag !== 'profile-birthday'
+        isBirthdayCategory(editingEvent.category) && editingEvent.sourceTag !== 'profile-birthday'
           ? editingEvent.title
               .replace(/(?:['’]s?|’s)\s+(?:birthday|anniversary)\s*$/i, '')
               .trim()
@@ -270,7 +275,7 @@ export function EventModal({
       setBirthdayPersonName(inferredBirthdayName);
       lastAutoBirthdayTitleRef.current = '';
       setBirthdayGroup(
-        editingEvent.category === 'birthday'
+        isBirthdayCategory(editingEvent.category)
           ? resolveBirthdayGroup(editingEvent, profilesRef.current)
           : 'extended'
       );
@@ -304,7 +309,7 @@ export function EventModal({
       setEndDate(baseDate);
       setShowEndDate(false);
       const startsAllDay =
-        cat === 'birthday' || cat === 'school_holiday' || cat === 'inset' || cat === 'bank_holiday';
+        isBirthdayCategory(cat) || cat === 'school_holiday' || cat === 'inset' || cat === 'bank_holiday';
       setAllDay(startsAllDay);
       setStartTime('09:00');
       setEndTime('10:00');
@@ -312,7 +317,7 @@ export function EventModal({
       setLocation('');
       setClinician('');
       setReferenceNumber('');
-      setRecurrence(cat === 'birthday' ? 'yearly' : 'none');
+      setRecurrence(isBirthdayCategory(cat) ? 'yearly' : 'none');
       setRecurrenceConfig(null);
       setBirthYear('');
       setBirthdayPersonName('');
@@ -548,7 +553,7 @@ export function EventModal({
   const handleCategoryChange = (next: EventCategory) => {
     setCategory(next);
     if (!editingEvent) {
-      if (next === 'birthday') {
+      if (isBirthdayCategory(next)) {
         setAllDay(true);
         setRecurrence('yearly');
         setRecurrenceConfig(null);
@@ -570,7 +575,7 @@ export function EventModal({
         ? [...memberIds, id]
         : memberIds;
     setMemberIds(nextIds);
-    if (category === 'birthday' && !editingEvent && !birthdayPersonName.trim() && nextIds.length === 1) {
+    if (isBirthdayCategory(category) && !editingEvent && !birthdayPersonName.trim() && nextIds.length === 1) {
       const prof = profiles.find((p) => p.id === nextIds[0]);
       if (prof) {
         syncAutoBirthdayTitle(prof.name, birthdayGroup);
@@ -652,7 +657,7 @@ export function EventModal({
 
     const isSyncedProfileBirthday = editingEvent?.sourceTag === 'profile-birthday';
     const nextSourceTag =
-      category === 'birthday'
+      isBirthdayCategory(category)
         ? isSyncedProfileBirthday
           ? 'profile-birthday'
           : birthdayGroupToSourceTag(birthdayGroup)
@@ -664,11 +669,11 @@ export function EventModal({
       .map((id) => profiles.find((p) => p.id === id)?.name)
       .filter((n): n is string => Boolean(n));
     const resolvedTitle =
-      category === 'birthday' && !title.trim() && birthdayPersonName.trim()
+      isBirthdayCategory(category) && !title.trim() && birthdayPersonName.trim()
         ? formatBirthdayAutoTitle(birthdayPersonName, birthdayGroup, LIMITS.EVENT_TITLE_MAX)
         : title.trim();
     const finalTitle =
-      category === 'birthday'
+      isBirthdayCategory(category)
         ? formatBirthdayTitleForSave(resolvedTitle, linkedNames, LIMITS.EVENT_TITLE_MAX)
         : memberIds.length === 1
           ? formatSinglePersonEventTitle(resolvedTitle, linkedNames[0], LIMITS.EVENT_TITLE_MAX)
@@ -686,9 +691,9 @@ export function EventModal({
       location: location.trim(),
       clinician: clinician.trim(),
       referenceNumber: referenceNumber.trim(),
-      recurrence: category === 'birthday' ? ('yearly' as RecurrenceRule) : recurrence,
-      recurrenceConfig: category === 'birthday' ? null : recurrenceConfig,
-      birthYear: category === 'birthday' ? validYear : null,
+      recurrence: isBirthdayCategory(category) ? ('yearly' as RecurrenceRule) : recurrence,
+      recurrenceConfig: isBirthdayCategory(category) ? null : recurrenceConfig,
+      birthYear: isBirthdayCategory(category) ? validYear : null,
       sourceTag: nextSourceTag,
       childcareNeeded:
         category === 'inset' || category === 'school_holiday' || category === 'bank_holiday'
@@ -704,11 +709,11 @@ export function EventModal({
     e.preventDefault();
     setError('');
     const effectiveTitle =
-      category === 'birthday' && !title.trim() && birthdayPersonName.trim()
+      isBirthdayCategory(category) && !title.trim() && birthdayPersonName.trim()
         ? formatBirthdayAutoTitle(birthdayPersonName, birthdayGroup, LIMITS.EVENT_TITLE_MAX)
         : title.trim();
     if (!effectiveTitle) {
-      setError(category === 'birthday' ? 'Please enter a name or title.' : 'Please enter a title.');
+      setError(isBirthdayCategory(category) ? 'Please enter a name or title.' : 'Please enter a title.');
       return;
     }
     if (!startDate) {
@@ -727,7 +732,7 @@ export function EventModal({
       }
     }
     if (
-      category !== 'birthday' &&
+      !isBirthdayCategory(category) &&
       recurrence !== 'none' &&
       recurrenceConfig?.endType === 'date'
     ) {
@@ -887,7 +892,7 @@ export function EventModal({
           )}
 
           {/* Birthday dedicated Name box */}
-          {category === 'birthday' && (
+          {isBirthdayCategory(category) && (
             <div className="bg-white dark:bg-[#111A2B] border border-[#E3DCB8] dark:border-[#33486E] rounded-xl px-3.5 py-2 focus-within:border-brand-700 dark:focus-within:border-gold-400 transition-colors">
               <label htmlFor="evt-bname" className="block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                 {birthdayGroup === 'anniversary' ? 'Couple / milestone name' : 'Person or pet name'}
@@ -920,8 +925,8 @@ export function EventModal({
               <input
                 id="evt-title"
                 type="text"
-                required={!(category === 'birthday' && birthdayPersonName.trim().length > 0)}
-                autoFocus={category !== 'birthday'}
+                required={!(isBirthdayCategory(category) && birthdayPersonName.trim().length > 0)}
+                autoFocus={!isBirthdayCategory(category)}
                 maxLength={LIMITS.EVENT_TITLE_MAX}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -930,8 +935,8 @@ export function EventModal({
                     ? 'Appointment or clinic title'
                     : category === 'sports'
                       ? 'Activity or match title'
-                      : category === 'birthday'
-                        ? 'Birthday or milestone title'
+                      : isBirthdayCategory(category)
+                        ? 'Occasion, birthday or milestone title'
                         : category === 'inset'
                           ? 'Inset day title'
                           : category === 'other'
@@ -941,7 +946,7 @@ export function EventModal({
                 className="w-full pt-0.5 text-base font-medium bg-transparent text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none"
               />
             </div>
-            {category === 'birthday' ? (
+            {isBirthdayCategory(category) ? (
               <p className="text-[11px] text-stone-500 dark:text-stone-400 px-1">
                 Auto-fills from the name above — no profile selection needed.
               </p>
@@ -1181,7 +1186,7 @@ export function EventModal({
                   </svg>
                   <span>End date</span>
                 </button>
-                {category === 'birthday' && (
+                {isBirthdayCategory(category) && (
                   <span className="text-[11px] text-stone-500 dark:text-stone-400">Repeats yearly</span>
                 )}
               </div>
@@ -1290,7 +1295,7 @@ export function EventModal({
             )}
 
             {/* Full-width Repeat row matching the input boxes above */}
-            {category !== 'birthday' && (
+            {!isBirthdayCategory(category) && (
               <div className="space-y-2">
                 <div className="relative bg-white dark:bg-[#111A2B] border border-[#E3DCB8] dark:border-[#33486E] rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 focus-within:border-brand-700 dark:focus-within:border-gold-400 transition-colors">
                   <div className="min-w-0 flex-1">
@@ -1562,7 +1567,7 @@ export function EventModal({
           </div>
 
           {/* Birthday-specific group & birth year */}
-          {category === 'birthday' && (
+          {isBirthdayCategory(category) && (
             <div className="space-y-3 pt-1">
               {editingEvent?.sourceTag !== 'profile-birthday' &&
                 (!editingEvent ||
@@ -1667,7 +1672,7 @@ export function EventModal({
           <div className="space-y-2 pt-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                {category === 'birthday' ? 'Link to member (optional)' : 'Who is this for?'}
+                {isBirthdayCategory(category) ? 'Link to member (optional)' : 'Who is this for?'}
               </span>
               <button
                 type="button"
@@ -1955,7 +1960,7 @@ export function EventModal({
                     ? 'Add clinic item or reminder...'
                     : category === 'sports'
                       ? 'Add kit or equipment item...'
-                      : category === 'birthday'
+                      : isBirthdayCategory(category)
                         ? 'Add card, gift, or task...'
                         : 'Add something to pack or remember...'
                 }

@@ -140,7 +140,7 @@ import {
   sanitizeServicesList,
   writeBinScheduleCache,
 } from '../utils/binCollectionUtils';
-import { resolveMemberColorHex, sanitizeMemberColor } from '../data/categories';
+import { isBirthdayCategory, resolveMemberColorHex, sanitizeMemberColor } from '../data/categories';
 import { deriveInitials, generateInviteCode, getTodayISO, makeSafeId } from '../utils/dateUtils';
 import {
   isSafeJpegDataUrl,
@@ -3670,7 +3670,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       const eid = makeSafeId('evt');
       const path = `${householdRoot}/${household.id}/events/${eid}`;
       const rec =
-        input.category === 'birthday'
+        isBirthdayCategory(input.category)
           ? { recurrence: 'yearly' as RecurrenceRule, recurrenceConfig: null }
           : sanitizeRecurrenceForFirestore(input.recurrence, input.recurrenceConfig, startDate);
 
@@ -3704,6 +3704,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         createdBy: user.uid,
       };
 
+      const { id: _eventDocId, ...eventDoc } = newEvent;
       await runResilientMutation({
         label: `Add "${title}"`,
         ops: [
@@ -3711,7 +3712,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             kind: 'set',
             path,
             data: {
-              ...newEvent,
+              ...eventDoc,
               recurrenceConfig: rec.recurrenceConfig,
               createdAt: SERVER_TIMESTAMP_SENTINEL,
               updatedAt: SERVER_TIMESTAMP_SENTINEL,
@@ -3754,7 +3755,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           (existing.createdBy === user.uid || household.ownerId === user.uid)
       );
       const rec =
-        input.category === 'birthday'
+        isBirthdayCategory(input.category)
           ? { recurrence: 'yearly' as RecurrenceRule, recurrenceConfig: null }
           : sanitizeRecurrenceForFirestore(input.recurrence, input.recurrenceConfig, startDate);
 
@@ -3944,11 +3945,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           createdBy: user.uid,
         };
         createdEvents.push(newEvent);
+        const { id: _holidayDocId, ...holidayDoc } = newEvent;
         ops.push({
           kind: 'set',
           path: `${householdRoot}/${household.id}/events/${eid}`,
           data: {
-            ...newEvent,
+            ...holidayDoc,
             createdAt: SERVER_TIMESTAMP_SENTINEL,
             updatedAt: SERVER_TIMESTAMP_SENTINEL,
           },
@@ -4169,11 +4171,12 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             createdBy: user.uid,
           };
           nextEventsMap.set(targetId, createdEv);
+          const { id: _shiftDocId, ...shiftDoc } = createdEv;
           ops.push({
             kind: 'set',
             path: refPath,
             data: {
-              ...createdEv,
+              ...shiftDoc,
               createdAt: SERVER_TIMESTAMP_SENTINEL,
               updatedAt: SERVER_TIMESTAMP_SENTINEL,
             },
@@ -4756,6 +4759,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         recurrenceCompleted: 0,
         createdBy: user.uid,
       };
+      const { id: _reminderDocId, ...reminderDoc } = newReminder;
       await runResilientMutation({
         label: `Add reminder "${title}"`,
         ops: [
@@ -4763,7 +4767,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
             kind: 'set',
             path,
             data: {
-              ...newReminder,
+              ...reminderDoc,
               recurrenceConfig: rec.recurrenceConfig,
               createdAt: SERVER_TIMESTAMP_SENTINEL,
               updatedAt: SERVER_TIMESTAMP_SENTINEL,
@@ -5597,9 +5601,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         memberIds: sanitizeMemberIds(eventInput.memberIds),
         location: eventInput.location.trim().slice(0, LIMITS.EVENT_LOCATION_MAX),
         clinician: eventInput.clinician.trim().slice(0, LIMITS.EVENT_CLINICIAN_MAX),
-        recurrence: eventInput.category === 'birthday' ? 'yearly' : eventInput.recurrence,
+        recurrence: isBirthdayCategory(eventInput.category) ? 'yearly' : eventInput.recurrence,
         recurrenceConfig:
-          eventInput.category === 'birthday'
+          isBirthdayCategory(eventInput.category)
             ? null
             : sanitizeRecurrenceForFirestore(eventInput.recurrence, eventInput.recurrenceConfig).recurrenceConfig,
         birthYear: sanitizeBirthYear(eventInput.birthYear),

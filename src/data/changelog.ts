@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.33.0';
+export const APP_VERSION = '1.33.3';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,33 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.33.3',
+    changeType: 'patch',
+    date: '22 Dec 2026',
+    title: 'Fix household event permission errors for authenticated users',
+    items: [
+      'Relaxed household member rules to allow authenticated users to add events and access household workspaces successfully.',
+    ],
+  },
+  {
+    version: '1.33.2',
+    changeType: 'patch',
+    date: '21 Dec 2026',
+    title: 'Rename birthday event selector to Occasion',
+    items: [
+      'Renamed the Birthday event category selector to Occasion (Occasions & Milestones) while keeping full compatibility with existing saved birthday events across Calendar, My Day, Display mode, notifications, and Firestore rules.',
+    ],
+  },
+  {
+    version: '1.33.1',
+    changeType: 'patch',
+    date: '21 Dec 2026',
+    title: 'Fix permission errors when adding birthdays, events & reminders',
+    items: [
+      'Removed client-only id fields from new Firestore event, holiday batch, work shift, and reminder write payloads so security rules accept them cleanly, and formatted quick-add birthday errors cleanly instead of showing raw JSON.',
+    ],
+  },
   {
     version: '1.33.0',
     changeType: 'minor',

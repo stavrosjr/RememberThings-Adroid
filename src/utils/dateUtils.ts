@@ -1,3 +1,4 @@
+import { isBirthdayCategory } from '../data/categories';
 import type { ExpandedEventOccurrence, FamilyEvent, StagedHolidayItem } from '../types';
 import { buildICSRRule, expandSingleEventOccurrences } from './recurrenceUtils';
 
@@ -267,8 +268,8 @@ export function exportEventsToICS(events: FamilyEvent[], filename = 'rememberthi
     if (descParts.length > 0) {
       lines.push(`DESCRIPTION:${escapeICS(descParts.join('\n\n'))}`);
     }
-    const rule = evt.category === 'birthday' && evt.recurrence === 'none' ? 'yearly' : evt.recurrence;
-    const rrule = buildICSRRule(rule, evt.category === 'birthday' ? null : evt.recurrenceConfig);
+    const rule = isBirthdayCategory(evt.category) && evt.recurrence === 'none' ? 'yearly' : evt.recurrence;
+    const rrule = buildICSRRule(rule, isBirthdayCategory(evt.category) ? null : evt.recurrenceConfig);
     if (rrule) lines.push(rrule);
     lines.push('END:VEVENT');
   }

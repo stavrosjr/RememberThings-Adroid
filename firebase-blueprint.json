@@ -269,7 +269,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["school", "health", "sports", "birthday", "school_holiday", "inset", "bank_holiday", "work", "other"]
+          "enum": ["school", "health", "sports", "occasion", "birthday", "school_holiday", "inset", "bank_holiday", "work", "other"]
         },
         "startDate": {
           "type": "string",

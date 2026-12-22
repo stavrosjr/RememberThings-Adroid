@@ -2,6 +2,7 @@ export type EventCategory =
   | 'school'
   | 'health'
   | 'sports'
+  | 'occasion'
   | 'birthday'
   | 'school_holiday'
   | 'inset'

@@ -31,6 +31,7 @@ import {
   formatBirthdayDisplayTitle,
   getContrastTextColor,
   getOtherSubtypeDisplay,
+  isBirthdayCategory,
   resolveMemberColorHex,
 } from '../data/categories';
 import { useLiveTodayISO } from '../hooks/useLiveToday';
@@ -620,7 +621,7 @@ export function DayPlannerView({
 
   const nextBirthday = useMemo(() => {
     const bdays = events
-      .filter((e) => e.category === 'birthday')
+      .filter((e) => isBirthdayCategory(e.category))
       .map((event) => ({ event, ...getNextBirthdayOccurrence(event, todayISO) }))
       .sort((a, b) => a.daysAway - b.daysAway);
     return bdays[0] || null;

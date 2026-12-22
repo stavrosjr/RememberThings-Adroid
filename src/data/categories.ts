@@ -53,10 +53,10 @@ export const CATEGORIES: CategoryMeta[] = [
     tintClass: 'bg-emerald-50/70 dark:bg-emerald-950/35',
   },
   {
-    id: 'birthday',
-    label: 'Birthdays & Milestones',
-    shortLabel: 'Birthday',
-    description: 'Annual birthdays, anniversaries, special dates',
+    id: 'occasion',
+    label: 'Occasions & Milestones',
+    shortLabel: 'Occasion',
+    description: 'Annual occasions, birthdays, anniversaries, special dates',
     dotClass: 'bg-fuchsia-700 dark:bg-fuchsia-400',
     textClass: 'text-fuchsia-800 dark:text-fuchsia-300',
     bandClass: 'bg-fuchsia-100/80 text-fuchsia-950 dark:bg-fuchsia-950/70 dark:text-fuchsia-100',
@@ -114,9 +114,14 @@ export const CATEGORIES: CategoryMeta[] = [
   },
 ];
 
-export const CATEGORY_MAP: Record<EventCategory, CategoryMeta> = Object.fromEntries(
+const _CATEGORY_MAP_BASE = Object.fromEntries(
   CATEGORIES.map((c) => [c.id, c])
 ) as Record<EventCategory, CategoryMeta>;
+
+export const CATEGORY_MAP: Record<EventCategory, CategoryMeta> = {
+  ..._CATEGORY_MAP_BASE,
+  birthday: _CATEGORY_MAP_BASE.occasion,
+};
 
 export const BANK_HOLIDAY_REGIONS: Array<{ id: BankHolidayRegion; label: string }> = [
   { id: 'england-and-wales', label: 'England & Wales' },
@@ -684,6 +689,10 @@ export function formatSinglePersonEventTitle(
   return `${toPossessiveName([person])} ${clean}`.slice(0, maxLen);
 }
 
+export function isBirthdayCategory(cat?: string): boolean {
+  return cat === 'birthday' || cat === 'occasion';
+}
+
 /**
  * Ensures birthday titles displayed on Calendar/My Day always include the
  * person's or pet's name when linked to a profile.
@@ -693,7 +702,7 @@ export function formatBirthdayDisplayTitle(
   profileMap: Map<string, { name: string }>
 ): string {
   const clean = (event.title || '').trim();
-  if (event.category !== 'birthday') return clean;
+  if (!isBirthdayCategory(event.category)) return clean;
 
   const linkedNames = (event.memberIds || [])
     .map((id) => profileMap.get(id)?.name?.trim())

@@ -1,4 +1,5 @@
 import type { EventDraftInput } from '../context/FamilyContext';
+import { isBirthdayCategory } from '../data/categories';
 import { LIMITS, type EventCategory, type FamilyEvent } from '../types';
 import { addDaysISO, isSafeHttpUrl, toISODate } from '../utils/dateUtils';
 import { describeNetworkError, fetchWithTimeout } from '../utils/fetchUtils';
@@ -218,7 +219,7 @@ function buildGoogleEventPayload(event: FamilyEvent) {
   }
 
   const effectiveRule =
-    event.category === 'birthday' && event.recurrence === 'none' ? 'yearly' : event.recurrence;
+    isBirthdayCategory(event.category) && event.recurrence === 'none' ? 'yearly' : event.recurrence;
   const recurrence: string[] = [];
   if (effectiveRule === 'weekly') recurrence.push('RRULE:FREQ=WEEKLY');
   if (effectiveRule === 'fortnightly') recurrence.push('RRULE:FREQ=WEEKLY;INTERVAL=2');
@@ -281,7 +282,7 @@ export async function deleteGoogleCalendarEvent(
 
 function guessCategoryFromGoogleEvent(title: string, description: string): EventCategory {
   const text = `${title} ${description}`.toLowerCase();
-  if (text.includes('birthday') || text.includes('bday')) return 'birthday';
+  if (text.includes('birthday') || text.includes('bday')) return 'occasion';
   if (text.includes('inset') || text.includes('training day') || text.includes('non-pupil')) return 'inset';
   if (text.includes('bank holiday')) return 'bank_holiday';
   if (text.includes('half term') || text.includes('half-term') || text.includes('school holiday')) {
@@ -388,7 +389,7 @@ export function mapGoogleEventToDraft(gEvt: GoogleCalendarEvent): EventDraftInpu
     memberIds: [],
     location: (gEvt.location || '').trim().slice(0, LIMITS.EVENT_LOCATION_MAX),
     clinician: '',
-    recurrence: category === 'birthday' ? 'yearly' : 'none',
+    recurrence: isBirthdayCategory(category) ? 'yearly' : 'none',
     birthYear: null,
     childcareNeeded: category === 'inset',
     checklist: [],

@@ -4,6 +4,7 @@ import { useFamily } from '../context/FamilyContext';
 import {
   BIRTHDAY_GROUPS,
   birthdayGroupToSourceTag,
+  isBirthdayCategory,
   resolveBirthdayGroup,
   type BirthdayGroup,
 } from '../data/categories';
@@ -20,6 +21,7 @@ import {
   formatShortDate,
   getNextBirthdayOccurrence,
 } from '../utils/dateUtils';
+import { formatFirestoreUserError } from '../lib/firebase';
 import { PageHeader } from './PageHeader';
 
 interface BirthdaysViewProps {
@@ -144,7 +146,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
 
   const birthdays = useMemo(() => {
     return events
-      .filter((e) => e.category === 'birthday')
+      .filter((e) => isBirthdayCategory(e.category))
       .map((event) => ({
         event,
         group: resolveBirthdayGroup(event, profiles),
@@ -287,7 +289,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
         });
         await addEvent({
           title: formatBirthdayTitle(cleanName, group, isGotchaDay),
-          category: 'birthday',
+          category: 'occasion',
           startDate: resolvedDate,
           endDate: resolvedDate,
           allDay: true,
@@ -306,7 +308,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
       } else {
         await addEvent({
           title: formatBirthdayTitle(cleanName, group, isGotchaDay),
-          category: 'birthday',
+          category: 'occasion',
           startDate: resolvedDate,
           endDate: resolvedDate,
           allDay: true,
@@ -329,7 +331,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
       setNotes('');
       setFullDate('');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not save birthday.');
+      setFormError(formatFirestoreUserError(err, 'Could not save birthday.'));
     } finally {
       setSaving(false);
     }
@@ -382,7 +384,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
               type="button"
               onClick={() => {
                 setQuickAddOpen(false);
-                onAddEvent({ category: 'birthday' });
+                onAddEvent({ category: 'occasion' });
               }}
               className="text-xs font-medium text-brand-800 dark:text-gold-400 hover:underline whitespace-nowrap"
             >
@@ -391,7 +393,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
           </div>
 
           {formError && (
-            <div className="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl px-3.5 py-2.5">
+            <div className="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl px-3.5 py-2.5 break-words">
               {formError}
             </div>
           )}
