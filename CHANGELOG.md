@@ -2,6 +2,22 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.33.7 — 23 Dec 2026 (Fix & polish)
+
+- Synced computed UK occasions (including St David's Day for Wales) into household Firestore events under category `occasion` for companion apps while preventing duplicate UI entries.
+
+## v1.33.6 — 23 Dec 2026 (Fix & polish)
+
+- Refined all 11 UK occasion custom SVGs into a clean 2px outline style matching the app iconography with occasion-appropriate stroke colours.
+
+## v1.33.5 — 23 Dec 2026 (Fix & polish)
+
+- Replaced generic occasion icons with custom SVGs for all UK occasions, including a pancake stack, Mother's Day bouquet, and Welsh flag for St David's Day.
+
+## v1.33.4 — 23 Dec 2026 (Fix & polish)
+
+- Added dynamic UK annual occasions and St David's Day (for Wales regions) to Calendar day cells, the selected day panel, and My Day's Today and 14-day upcoming cards.
+
 ## v1.33.2 — 21 Dec 2026 (Fix & polish)
 
 **Rename birthday event selector to Occasion**

@@ -36,6 +36,7 @@ import {
 } from '../data/categories';
 import { useLiveTodayISO } from '../hooks/useLiveToday';
 import { MemberAvatar } from './MemberAvatar';
+import { OccasionIcon } from './OccasionIcon';
 import type {
   AppView,
   EventCategory,
@@ -74,6 +75,11 @@ import {
   resolveActiveTimetableWeek,
   sortTimetableLessons,
 } from '../utils/timetableUtils';
+import {
+  getUKOccasionsForDate,
+  getUpcomingUKOccasions,
+  isUKOccasionEvent,
+} from '../utils/ukOccasions';
 import {
   formatWorkRotaDisplayTitle,
   isWorkRotaDayOff,
@@ -164,6 +170,7 @@ export function DayPlannerView({
   focusRequest,
 }: DayPlannerViewProps) {
   const {
+    household,
     events,
     profiles,
     reminders,
@@ -233,8 +240,11 @@ export function DayPlannerView({
     [profiles]
   );
 
-  // Default to Everyone: no member filter exclusions
-  const filteredEvents = events;
+  // Default to Everyone: no member filter exclusions (exclude synced UK occasions rendered in dedicated section)
+  const filteredEvents = useMemo(
+    () => events.filter((ev) => !isUKOccasionEvent(ev)),
+    [events]
+  );
   const filteredReminders = reminders;
 
   const filterOccForDay = (occ: ExpandedEventOccurrence, dayISO: string) =>
@@ -347,7 +357,20 @@ export function DayPlannerView({
     [selectedDayReminders, selectedDayExtras.peKit, profileMap, selectedDay, events, publicBankHolidays, allChildIds]
   );
 
+  const householdRegion = household?.bankHolidayRegion ?? 'england-and-wales';
+
+  const selectedDayUkOccasions = useMemo(
+    () => getUKOccasionsForDate(selectedDay, householdRegion),
+    [selectedDay, householdRegion]
+  );
+
+  const upcomingUkOccasions = useMemo(
+    () => getUpcomingUKOccasions(todayISO, householdRegion, 14),
+    [todayISO, householdRegion]
+  );
+
   const selectedDayItemCount =
+    selectedDayUkOccasions.length +
     selectedDayOccurrences.length +
     selectedDayGrouped.otherReminders.length +
     (selectedDayGrouped.peGroup ? 1 : 0) +
@@ -621,7 +644,7 @@ export function DayPlannerView({
 
   const nextBirthday = useMemo(() => {
     const bdays = events
-      .filter((e) => isBirthdayCategory(e.category))
+      .filter((e) => isBirthdayCategory(e.category) && !isUKOccasionEvent(e))
       .map((event) => ({ event, ...getNextBirthdayOccurrence(event, todayISO) }))
       .sort((a, b) => a.daysAway - b.daysAway);
     return bdays[0] || null;
@@ -1012,6 +1035,34 @@ export function DayPlannerView({
           </div>
         ) : (
           <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+            {/* UK occasions for today / selected day */}
+            {selectedDayUkOccasions.map((ukOcc) => (
+              <button
+                key={ukOcc.id}
+                type="button"
+                onClick={() => onNavigate('calendar', { dateISO: ukOcc.dateISO })}
+                className="w-full px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 text-left hover:bg-[#FAF7EE]/60 dark:hover:bg-[#111A2B]/40 transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span
+                    aria-hidden="true"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${ukOcc.badgeBgClass}`}
+                  >
+                    <OccasionIcon icon={ukOcc.icon} className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                      {ukOcc.name}
+                    </p>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                      {ukOcc.categoryLabel} · {ukOcc.description}
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-brand-700 dark:group-hover:text-gold-400 shrink-0" />
+              </button>
+            ))}
+
             {/* Events for today */}
             {selectedDayOccurrences.map((occ) => {
               const ev = occ.event;
@@ -1795,6 +1846,63 @@ export function DayPlannerView({
           )
         )}
       </section>
+
+      {/* 3B. UPCOMING OCCASIONS (NEXT 14 DAYS) - Hidden when none due */}
+      {upcomingUkOccasions.length > 0 && (
+        <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden shadow-2xs">
+          <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 border-b border-[#ECE6D6] dark:border-[#223250]">
+            <h2 className="font-display text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100">
+              Upcoming Occasions (Next 14 Days)
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('calendar', { dateISO: upcomingUkOccasions[0].dateISO })}
+              className="inline-flex items-center gap-1 text-xs font-medium text-brand-700 dark:text-gold-400 hover:underline whitespace-nowrap shrink-0"
+            >
+              <span>Calendar</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+            {upcomingUkOccasions.map((occ) => (
+              <button
+                key={occ.id}
+                type="button"
+                onClick={() => onNavigate('calendar', { dateISO: occ.dateISO })}
+                className="w-full px-4 py-3 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[#FAF7EE]/60 dark:hover:bg-[#111A2B]/40 transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span
+                    aria-hidden="true"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${occ.badgeBgClass}`}
+                  >
+                    <OccasionIcon icon={occ.icon} className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 group-hover:text-brand-700 dark:group-hover:text-gold-400 truncate">
+                      {occ.name}
+                    </p>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                      {occ.categoryLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0 tabular-nums">
+                  <span className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                    {occ.formattedDate}
+                  </span>
+                  <span className="text-xs text-stone-500 dark:text-stone-400">
+                    {' · '}
+                    {occ.countdown}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 4. NEXT HOSPITAL VISIT CARD (Bottom, Coloured Avatar Badge on Right) */}
       {glance.nextHealth && (

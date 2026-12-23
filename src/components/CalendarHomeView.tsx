@@ -95,6 +95,12 @@ import {
   sanitizeTimetableLesson,
 } from '../utils/timetableUtils';
 import {
+  getUKOccasionsForDate,
+  getUKOccasionsInRange,
+  isUKOccasionEvent,
+  type UKOccasion,
+} from '../utils/ukOccasions';
+import {
   formatWorkRotaDisplayTitle,
   getWorkShiftBadgeCode,
   isWorkRotaDayOff,
@@ -103,6 +109,7 @@ import {
 } from '../utils/workRotaUtils';
 import { HouseholdFilterDropdown } from './HouseholdFilterDropdown';
 import { MemberAvatar, MemberAvatarStack } from './MemberAvatar';
+import { OccasionIcon } from './OccasionIcon';
 
 interface CalendarHomeViewProps {
   onAddEvent: (opts?: { date?: string; category?: EventCategory }) => void;
@@ -165,6 +172,7 @@ export function CalendarHomeView({
   focusRequest,
 }: CalendarHomeViewProps) {
   const {
+    household,
     events,
     profiles,
     reminders,
@@ -350,6 +358,9 @@ export function CalendarHomeView({
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
+      if (isUKOccasionEvent(ev)) {
+        return false;
+      }
       if (!showPrivate && ev.isPrivate) {
         return false;
       }
@@ -521,6 +532,37 @@ export function CalendarHomeView({
     );
     return { occs, rems };
   }, [filteredEvents, remindersByDate, selectedDay]);
+
+  const householdRegion = household?.bankHolidayRegion ?? 'england-and-wales';
+
+  const monthOccasionsByDate = useMemo(() => {
+    const map = new Map<string, UKOccasion[]>();
+    if (monthCells.length === 0) return map;
+    const first = monthCells[0].iso;
+    const last = monthCells[monthCells.length - 1].iso;
+    for (const occ of getUKOccasionsInRange(first, last, householdRegion)) {
+      const existing = map.get(occ.dateISO);
+      if (existing) existing.push(occ);
+      else map.set(occ.dateISO, [occ]);
+    }
+    return map;
+  }, [monthCells, householdRegion]);
+
+  const weekOccasionsByDate = useMemo(() => {
+    const map = new Map<string, UKOccasion[]>();
+    const endISO = addDaysISO(weekStartISO, 6);
+    for (const occ of getUKOccasionsInRange(weekStartISO, endISO, householdRegion)) {
+      const existing = map.get(occ.dateISO);
+      if (existing) existing.push(occ);
+      else map.set(occ.dateISO, [occ]);
+    }
+    return map;
+  }, [weekStartISO, householdRegion]);
+
+  const selectedDayUkOccasions = useMemo(
+    () => getUKOccasionsForDate(selectedDay, householdRegion),
+    [selectedDay, householdRegion]
+  );
 
   // Week view data + desktop spanning multi-day holiday strip
   const weekViewData = useMemo(() => {
@@ -1154,10 +1196,11 @@ export function CalendarHomeView({
                           const isToday = cell.iso === todayISO;
                           const isSelected = cell.iso === selectedDay;
                           const dayOccs = dayBuckets.get(cell.iso)?.occs || [];
+                          const dayUkOccasions = monthOccasionsByDate.get(cell.iso) || [];
                           return (
                             <div
                               key={cell.iso}
-                              className="px-1.5 sm:px-2 pt-1.5 sm:pt-2 pb-0.5 flex items-center justify-between"
+                              className="px-1.5 sm:px-2 pt-1.5 sm:pt-2 pb-0.5 flex items-center justify-between gap-0.5"
                             >
                               <span
                                 className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs tabular-nums ${
@@ -1172,11 +1215,29 @@ export function CalendarHomeView({
                               >
                                 {cell.dayNumber}
                               </span>
-                              {dayOccs.some((o) => o.event.childcareNeeded) && (
-                                <span
-                                  title="Childcare cover needed"
-                                  className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
-                                />
+                              {(dayUkOccasions.length > 0 ||
+                                dayOccs.some((o) => o.event.childcareNeeded)) && (
+                                <span className="flex items-center gap-0.5 shrink-0">
+                                  {dayUkOccasions.map((ukOcc) => (
+                                    <span
+                                      key={ukOcc.id}
+                                      title={ukOcc.name}
+                                      aria-label={ukOcc.name}
+                                      className="pointer-events-auto inline-flex items-center justify-center"
+                                    >
+                                      <OccasionIcon
+                                        icon={ukOcc.icon}
+                                        className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
+                                      />
+                                    </span>
+                                  ))}
+                                  {dayOccs.some((o) => o.event.childcareNeeded) && (
+                                    <span
+                                      title="Childcare cover needed"
+                                      className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                                    />
+                                  )}
+                                </span>
                               )}
                             </div>
                           );
@@ -1519,6 +1580,7 @@ export function CalendarHomeView({
               { dateISO: selectedDay, events, publicBankHolidays }
             );
             const selectedDayTotalCount =
+              selectedDayUkOccasions.length +
               selectedDayDetails.occs.length +
               selectedDayGrouped.otherReminders.length +
               (selectedDayGrouped.peGroup ? 1 : 0) +
@@ -1774,6 +1836,30 @@ export function CalendarHomeView({
                   </div>
                 ) : (
                   <div className="divide-y divide-[#ECE6D6] dark:divide-[#223250]">
+                    {selectedDayUkOccasions.map((ukOcc) => (
+                      <div
+                        key={ukOcc.id}
+                        className="px-5 py-3.5 flex items-center gap-3 bg-[#FFFDF8] dark:bg-[#111A2B]"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${ukOcc.badgeBgClass}`}
+                        >
+                          <OccasionIcon icon={ukOcc.icon} className="w-5 h-5" />
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                            {ukOcc.name}
+                          </p>
+                          <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                            {formatShortDate(ukOcc.dateISO)} · {ukOcc.categoryLabel}
+                          </p>
+                          <p className="text-xs text-stone-500 dark:text-stone-400">
+                            {ukOcc.description}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
                     {selectedDayDetails.occs.map((occ) => {
                       const ev = occ.event;
                       const cat = CATEGORY_MAP[ev.category] || CATEGORY_MAP.other;
@@ -2214,6 +2300,7 @@ export function CalendarHomeView({
               const totalMobile = day.occs.length + otherWeekRems.length + extraCount;
               const totalDesktop = desktopDayOccs.length + otherWeekRems.length + extraCount;
 
+              const dayUkOccasions = weekOccasionsByDate.get(day.iso) || [];
               const weekKey = `week_${day.iso}`;
               const defaultOpenMobile = isToday || day.iso === selectedDay;
               const isWeekDayOpenMobile = expandedAgendaDays[weekKey] ?? defaultOpenMobile;
@@ -2260,6 +2347,16 @@ export function CalendarHomeView({
                         {day.dayNum}
                       </span>
                       <span className="text-[11px] text-stone-400 lg:hidden">{day.monthShort}</span>
+                      {dayUkOccasions.map((ukOcc) => (
+                        <span
+                          key={ukOcc.id}
+                          title={ukOcc.name}
+                          aria-label={ukOcc.name}
+                          className="inline-flex items-center shrink-0"
+                        >
+                          <OccasionIcon icon={ukOcc.icon} className="w-4 h-4" />
+                        </span>
+                      ))}
                       {totalMobile > 0 && (
                         <span className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums lg:hidden ml-auto pr-1">
                           {totalMobile} {totalMobile === 1 ? 'item' : 'items'}
@@ -2277,13 +2374,24 @@ export function CalendarHomeView({
                   </div>
 
                   <div className={`${isWeekDayOpenMobile ? 'block' : 'hidden lg:block'} p-2.5 space-y-2 flex-1`}>
-                    {totalMobile === 0 ? (
+                    {dayUkOccasions.map((ukOcc) => (
+                      <div
+                        key={ukOcc.id}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] flex items-center gap-2 min-w-0"
+                      >
+                        <OccasionIcon icon={ukOcc.icon} className="w-4 h-4 shrink-0" />
+                        <span className="text-xs font-medium text-stone-800 dark:text-stone-200 truncate">
+                          {ukOcc.name}
+                        </span>
+                      </div>
+                    ))}
+                    {totalMobile === 0 && dayUkOccasions.length === 0 ? (
                       <p className="text-[11px] text-stone-400 dark:text-stone-600 py-2 text-center lg:text-left">
                         Clear
                       </p>
                     ) : (
                       <>
-                        {totalDesktop === 0 && (
+                        {totalDesktop === 0 && dayUkOccasions.length === 0 && (
                           <p className="hidden lg:block text-[11px] text-stone-400 dark:text-stone-600 py-2">
                             Holiday bar above
                           </p>

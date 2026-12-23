@@ -174,6 +174,14 @@ import {
   type DroppedWorkRotaEvent,
   type StagedWorkRotaDiffItem,
 } from '../utils/workRotaUtils';
+import {
+  UK_OCCASION_EVENT_ID_PREFIX,
+  UK_OCCASION_SOURCE_TAG_PREFIX,
+  buildUKOccasionEventId,
+  encodeUKOccasionSourceTag,
+  getUKOccasionsForYear,
+  isUKOccasionEvent,
+} from '../utils/ukOccasions';
 
 export interface ToastItem {
   id: string;
@@ -523,6 +531,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const [binSyncing, setBinSyncing] = useState(false);
   const [binLookupResult, setBinLookupResult] = useState<BridgendLookupResult | null>(null);
   const binAutoSyncAttemptedRef = useRef<string>('');
+  const ukOccasionsSyncAttemptedRef = useRef<string>('');
   const eventsRef = useRef<FamilyEvent[]>([]);
   const remindersRef = useRef<ReminderNote[]>([]);
   const [letters, setLetters] = useState<AppointmentLetter[]>([]);
@@ -3153,6 +3162,203 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     reconcileBinEventsAndReminder,
     syncBinCollections,
   ]);
+
+  const reconcileUKOccasionEvents = useCallback(async () => {
+    if (!user || !user.emailVerified || !household) return;
+    if (quotaExceededRef.current || isClientCurrentlyOffline()) return;
+
+    const currentYear = new Date().getFullYear();
+    const targetYears = [currentYear, currentYear + 1];
+    const region = household.bankHolidayRegion;
+    const eventsPath = `${householdRoot}/${household.id}/events`;
+
+    let existingUKOccasionEvents: FamilyEvent[] = [];
+    if (eventsHasMore) {
+      const snap = await getDocs(
+        query(
+          collection(db, eventsPath),
+          where('sourceTag', '>=', UK_OCCASION_SOURCE_TAG_PREFIX),
+          where('sourceTag', '<=', `${UK_OCCASION_SOURCE_TAG_PREFIX}\uf8ff`)
+        )
+      );
+      existingUKOccasionEvents = snap.docs.map((d) => mapEventDoc(d, household.id));
+    } else {
+      existingUKOccasionEvents = eventsRef.current.filter((ev) => isUKOccasionEvent(ev));
+    }
+
+    const existingById = new Map(existingUKOccasionEvents.map((ev) => [ev.id, ev]));
+    const nextEventsMap = new Map(eventsRef.current.map((ev) => [ev.id, ev]));
+    const desiredIds = new Set<string>();
+    const ops: PendingWriteOp[] = [];
+    let eventsMutated = false;
+
+    for (const year of targetYears) {
+      const occasions = getUKOccasionsForYear(year, region);
+      for (const occ of occasions) {
+        const eventId = buildUKOccasionEventId(year, occ.slug);
+        desiredIds.add(eventId);
+        const title = occ.name.slice(0, LIMITS.EVENT_TITLE_MAX);
+        const sourceTag = encodeUKOccasionSourceTag(occ.slug);
+        const notes = occ.description.slice(0, LIMITS.EVENT_NOTES_MAX);
+        const existing = existingById.get(eventId);
+        const refPath = `${eventsPath}/${eventId}`;
+
+        if (existing) {
+          const changed =
+            existing.title !== title ||
+            existing.category !== 'occasion' ||
+            existing.startDate !== occ.dateISO ||
+            existing.endDate !== occ.dateISO ||
+            !existing.allDay ||
+            existing.recurrence !== 'none' ||
+            existing.sourceTag !== sourceTag ||
+            existing.notes !== notes;
+          if (changed) {
+            eventsMutated = true;
+            nextEventsMap.set(eventId, {
+              ...existing,
+              title,
+              category: 'occasion',
+              startDate: occ.dateISO,
+              endDate: occ.dateISO,
+              allDay: true,
+              startTime: '',
+              endTime: '',
+              memberIds: [],
+              sourceTag,
+              notes,
+              recurrence: 'none',
+            });
+            ops.push({
+              kind: 'update',
+              path: refPath,
+              data: {
+                title,
+                category: 'occasion',
+                startDate: occ.dateISO,
+                endDate: occ.dateISO,
+                allDay: true,
+                startTime: '',
+                endTime: '',
+                memberIds: [],
+                recurrence: 'none',
+                sourceTag,
+                notes,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL,
+              },
+            });
+          }
+        } else {
+          eventsMutated = true;
+          nextEventsMap.set(eventId, {
+            id: eventId,
+            householdId: household.id,
+            title,
+            category: 'occasion',
+            startDate: occ.dateISO,
+            endDate: occ.dateISO,
+            allDay: true,
+            startTime: '',
+            endTime: '',
+            memberIds: [],
+            location: '',
+            clinician: '',
+            recurrence: 'none',
+            recurrenceConfig: null,
+            birthYear: null,
+            childcareNeeded: false,
+            checklist: [],
+            sourceTag,
+            sourceUrl: '',
+            notes,
+            letterId: '',
+            referenceNumber: '',
+            isPrivate: false,
+            createdBy: user.uid,
+          });
+          ops.push({
+            kind: 'set',
+            path: refPath,
+            data: {
+              householdId: household.id,
+              title,
+              category: 'occasion',
+              startDate: occ.dateISO,
+              endDate: occ.dateISO,
+              allDay: true,
+              startTime: '',
+              endTime: '',
+              memberIds: [],
+              location: '',
+              clinician: '',
+              recurrence: 'none',
+              birthYear: null,
+              childcareNeeded: false,
+              checklist: [],
+              sourceTag,
+              sourceUrl: '',
+              notes,
+              letterId: '',
+              referenceNumber: '',
+              isPrivate: false,
+              createdBy: user.uid,
+              createdAt: SERVER_TIMESTAMP_SENTINEL,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL,
+            },
+          });
+        }
+      }
+    }
+
+    const activeYearPrefixes = targetYears.map((y) => `${UK_OCCASION_EVENT_ID_PREFIX}${y}_`);
+    for (const ev of existingUKOccasionEvents) {
+      const inTargetYears =
+        activeYearPrefixes.some((prefix) => ev.id.startsWith(prefix)) ||
+        targetYears.some((y) => ev.startDate.startsWith(`${y}-`));
+      if (inTargetYears && !desiredIds.has(ev.id)) {
+        eventsMutated = true;
+        nextEventsMap.delete(ev.id);
+        ops.push({
+          kind: 'delete',
+          path: `${eventsPath}/${ev.id}`,
+        });
+      }
+    }
+
+    if (ops.length === 0) return;
+
+    await runResilientMutation({
+      label: 'Sync UK occasions',
+      ops,
+      suppressQueuedToast: true,
+      errorFallbackPath: eventsPath,
+      applyOptimistic: () => {
+        if (!eventsMutated) return undefined;
+        const nextEvents = Array.from(nextEventsMap.values());
+        eventsRef.current = nextEvents;
+        recentEventDocsRef.current = nextEvents.filter((e) => e.recurrence === 'none');
+        setEvents(nextEvents);
+        return { events: nextEvents };
+      },
+    }).catch(() => {});
+  }, [user, household, householdRoot, eventsHasMore, mapEventDoc, runResilientMutation]);
+
+  useEffect(() => {
+    if (!hasHousehold || dataLoading || !household || !user || !user.emailVerified) return;
+    if (quotaExceededRef.current || usingCachedData || isClientCurrentlyOffline()) return;
+
+    const currentYear = new Date().getFullYear();
+    const region = household.bankHolidayRegion || 'england-and-wales';
+    const attemptKey = `${household.id}|${region}|${currentYear}`;
+    if (ukOccasionsSyncAttemptedRef.current === attemptKey) return;
+
+    ukOccasionsSyncAttemptedRef.current = attemptKey;
+    void reconcileUKOccasionEvents().catch(() => {
+      if (ukOccasionsSyncAttemptedRef.current === attemptKey) {
+        ukOccasionsSyncAttemptedRef.current = '';
+      }
+    });
+  }, [hasHousehold, dataLoading, household, user, usingCachedData, reconcileUKOccasionEvents]);
 
   const computeUpdatedMemberEmails = useCallback(
     async (

@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.33.3';
+export const APP_VERSION = '1.33.7';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,42 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.33.7',
+    changeType: 'patch',
+    date: '23 Dec 2026',
+    title: 'Sync computed UK occasions to Firestore',
+    items: [
+      'Synced computed UK occasions (including St David’s Day for Wales) into household Firestore events under category "occasion" for companion apps while preventing duplicate UI entries.',
+    ],
+  },
+  {
+    version: '1.33.6',
+    changeType: 'patch',
+    date: '23 Dec 2026',
+    title: 'Outline-style UK occasion SVG icons',
+    items: [
+      'Refined all 11 UK occasion custom SVGs into a clean 2px outline style matching the app iconography with occasion-appropriate stroke colours.',
+    ],
+  },
+  {
+    version: '1.33.5',
+    changeType: 'patch',
+    date: '23 Dec 2026',
+    title: 'Custom SVG icons for UK occasions',
+    items: [
+      "Replaced generic occasion icons with custom SVGs for all UK occasions, including a pancake stack, Mother's Day bouquet, and Welsh flag for St David's Day.",
+    ],
+  },
+  {
+    version: '1.33.4',
+    changeType: 'patch',
+    date: '23 Dec 2026',
+    title: "Add dynamic UK occasions & St David's Day",
+    items: [
+      "Added dynamic UK annual occasions (including St David's Day for Wales) across Calendar day cells, the selected day panel, and My Day.",
+    ],
+  },
   {
     version: '1.33.3',
     changeType: 'patch',

@@ -21,6 +21,7 @@ import {
   formatShortDate,
   getNextBirthdayOccurrence,
 } from '../utils/dateUtils';
+import { isUKOccasionEvent } from '../utils/ukOccasions';
 import { formatFirestoreUserError } from '../lib/firebase';
 import { PageHeader } from './PageHeader';
 
@@ -146,7 +147,7 @@ export function BirthdaysView({ events, onEditEvent, onAddEvent }: BirthdaysView
 
   const birthdays = useMemo(() => {
     return events
-      .filter((e) => isBirthdayCategory(e.category))
+      .filter((e) => isBirthdayCategory(e.category) && !isUKOccasionEvent(e))
       .map((event) => ({
         event,
         group: resolveBirthdayGroup(event, profiles),

@@ -6,6 +6,7 @@ import { BIN_REMINDER_ID, isBinCollectionEvent } from '../utils/binCollectionUti
 import { addDaysISO, getTodayISO, parseISODate } from '../utils/dateUtils';
 import { expandSingleEventOccurrences } from '../utils/recurrenceUtils';
 import { deriveTimetableDayExtrasForDate, isPeKitReminder, type PublicBankHoliday } from '../utils/schoolCalendarUtils';
+import { isUKOccasionEvent } from '../utils/ukOccasions';
 import { isNativePlatform } from './nativePlatform';
 
 const PREFS_STORAGE_KEY = 'rememberthings_notif_prefs_v1';
@@ -350,6 +351,14 @@ export function buildDailyTimelineSummary(params: {
           detail: event.location || undefined,
           kind: 'school-gear',
         });
+      } else if (isUKOccasionEvent(event)) {
+        entries.push({
+          timeMinutes: 9100,
+          displayTime: '✨',
+          label: `UK occasion: ${event.title}`,
+          detail: event.location || undefined,
+          kind: 'all-day',
+        });
       } else if (isBirthdayCategory(event.category)) {
         entries.push({
           timeMinutes: -1, // Highlight birthdays at the very top of the day
@@ -687,7 +696,7 @@ export async function reconcileLocalNotifications(params: {
         const eveDate = addDaysISO(occDate, -1);
         const eveFire = makeLocalDateTime(eveDate, 19, 0);
         const eveTitle =
-          event.category === 'health'
+          event.category === 'health' || isUKOccasionEvent(event)
             ? `Tomorrow: ${event.title}`
             : isBirthdayCategory(event.category)
               ? `Birthday tomorrow: ${event.title}`
@@ -724,7 +733,9 @@ export async function reconcileLocalNotifications(params: {
         pushCandidate(
           `evt_am_${occ.occurrenceKey}`,
           morningFire,
-          isBirthdayCategory(event.category) ? `Today's birthday: ${event.title}` : `Today: ${event.title}`,
+          isBirthdayCategory(event.category) && !isUKOccasionEvent(event)
+            ? `Today's birthday: ${event.title}`
+            : `Today: ${event.title}`,
           `${event.category === 'inset' ? 'Inset day / no school' : 'All day'}${placeNote}`,
           tapPayload
         );

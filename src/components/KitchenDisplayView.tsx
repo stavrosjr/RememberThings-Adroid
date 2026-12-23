@@ -85,6 +85,7 @@ import {
   getBinCollectionKind,
   isBinCollectionEvent,
 } from '../utils/binCollectionUtils';
+import { isUKOccasionEvent } from '../utils/ukOccasions';
 import {
   detectPracticalKitCue,
   formatLessonTimeRange,
@@ -292,7 +293,10 @@ export function KitchenDisplayView({
     toggleReminderComplete,
     showToast,
   } = useFamily();
-  const events = useMemo(() => allEvents.filter((ev) => !ev.isPrivate), [allEvents]);
+  const events = useMemo(
+    () => allEvents.filter((ev) => !ev.isPrivate && !isUKOccasionEvent(ev)),
+    [allEvents]
+  );
 
   const [clockBoundary, setClockBoundary] = useState<{ todayISO: string; isNight: boolean }>(() => {
     const d = new Date();
