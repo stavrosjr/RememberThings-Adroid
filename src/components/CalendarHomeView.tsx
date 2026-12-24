@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatFirestoreUserError } from '../lib/firebase';
 import {
   AlertCircle,
+  BookmarkCheck,
   Briefcase,
   Cake,
   Calendar,
@@ -798,6 +799,11 @@ export function CalendarHomeView({
     return `Shared items & other birthdays stay visible`;
   }, [activeSelectedMemberIds, profileMap]);
 
+  const dueReminderCount = useMemo(
+    () => reminders.filter((r) => !r.completed && Boolean(r.dueDate) && r.dueDate <= todayISO).length,
+    [reminders, todayISO]
+  );
+
   return (
     <div className="space-y-2.5 sm:space-y-3.5">
       {/* Streamlined compact toolbar (2 crisp rows on mobile, 1 row on lg+) */}
@@ -901,80 +907,119 @@ export function CalendarHomeView({
         </div>
 
         {/* Row 2 on mobile / Right actions on desktop */}
-        <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
-          <div className="inline-flex sm:hidden p-0.5 bg-[#ECE6D6] dark:bg-[#1C2A45] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl text-[11px] shrink-0">
-            {(
-              [
-                { id: 'month', label: 'Month' },
-                { id: 'week', label: 'Week' },
-                { id: 'agenda', label: 'Agenda' },
-              ] as const
-            ).map((m) => (
+        <div className="flex items-stretch sm:items-center justify-between sm:justify-start gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-none">
+            <div className="inline-flex sm:hidden p-0.5 bg-[#ECE6D6] dark:bg-[#1C2A45] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl text-[11px] self-start shrink-0">
+              {(
+                [
+                  { id: 'month', label: 'Month' },
+                  { id: 'week', label: 'Week' },
+                  { id: 'agenda', label: 'Agenda' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setDisplayMode(m.id)}
+                  className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap ${
+                    displayMode === m.id
+                      ? 'bg-white dark:bg-[#152036] text-stone-950 dark:text-stone-50 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+              {hasImmediateProfiles && (
+                <HouseholdFilterDropdown
+                  profiles={profiles}
+                  selectedIds={activeSelectedMemberIds}
+                  onChange={setSelectedMemberIds}
+                  align="right"
+                  compact
+                />
+              )}
+
               <button
-                key={m.id}
                 type="button"
-                onClick={() => setDisplayMode(m.id)}
-                className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap ${
-                  displayMode === m.id
-                    ? 'bg-white dark:bg-[#152036] text-stone-950 dark:text-stone-50 shadow-xs'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                onClick={toggleShowPrivate}
+                aria-pressed={!showPrivate}
+                aria-label={showPrivate ? 'Hide private events' : 'Show private events'}
+                title={showPrivate ? 'Private events shown — tap to hide' : 'Private events hidden — tap to show'}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                  !showPrivate
+                    ? 'bg-brand-50 dark:bg-brand-950/50 border-brand-300 dark:border-brand-700 text-brand-900 dark:text-gold-400'
+                    : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
                 }`}
               >
-                {m.label}
+                {showPrivate ? (
+                  <Eye className="w-4 h-4 shrink-0" />
+                ) : (
+                  <EyeOff className="w-4 h-4 shrink-0" />
+                )}
+                <span className="hidden sm:inline">
+                  {showPrivate ? 'Private' : 'Private hidden'}
+                </span>
               </button>
-            ))}
+
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((o) => !o)}
+                aria-expanded={filtersOpen}
+                aria-label="Filter and search calendar"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                  filtersOpen || activeFilterCount > 0
+                    ? 'bg-brand-50 dark:bg-brand-950/50 border-brand-300 dark:border-brand-700 text-brand-900 dark:text-gold-400'
+                    : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span>
+                  Filters{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}
+                </span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-            {hasImmediateProfiles && (
-              <HouseholdFilterDropdown
-                profiles={profiles}
-                selectedIds={activeSelectedMemberIds}
-                onChange={setSelectedMemberIds}
-                align="right"
-                compact
-              />
-            )}
-
-            <button
-              type="button"
-              onClick={toggleShowPrivate}
-              aria-pressed={!showPrivate}
-              aria-label={showPrivate ? 'Hide private events' : 'Show private events'}
-              title={showPrivate ? 'Private events shown — tap to hide' : 'Private events hidden — tap to show'}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border transition-colors whitespace-nowrap ${
-                !showPrivate
-                  ? 'bg-brand-50 dark:bg-brand-950/50 border-brand-300 dark:border-brand-700 text-brand-900 dark:text-gold-400'
-                  : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
-              }`}
-            >
-              {showPrivate ? (
-                <Eye className="w-4 h-4 shrink-0" />
-              ) : (
-                <EyeOff className="w-4 h-4 shrink-0" />
+          <button
+            type="button"
+            onClick={() => onNavigate('notes')}
+            aria-label={dueReminderCount > 0 ? `Open reminders (${dueReminderCount} due)` : 'Open reminders'}
+            className="sm:hidden relative flex flex-col items-center justify-center gap-1 min-w-[72px] min-h-[76px] px-2.5 py-2 rounded-2xl border bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-brand-900 dark:text-stone-100 hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] active:scale-[0.98] transition-all shrink-0"
+          >
+            <span className="relative w-8 h-8 rounded-xl bg-amber-100/90 dark:bg-gold-400/20 text-amber-800 dark:text-gold-300 flex items-center justify-center">
+              <BookmarkCheck className="w-4 h-4" />
+              {dueReminderCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-brand-700 dark:bg-gold-400 text-white dark:text-brand-950 text-[10px] font-bold leading-none flex items-center justify-center tabular-nums"
+                >
+                  {dueReminderCount > 9 ? '9+' : dueReminderCount}
+                </span>
               )}
-              <span className="hidden sm:inline">
-                {showPrivate ? 'Private' : 'Private hidden'}
-              </span>
-            </button>
+            </span>
+            <span className="text-[11px] font-semibold tracking-tight leading-none whitespace-nowrap">
+              Reminders
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((o) => !o)}
-              aria-expanded={filtersOpen}
-              aria-label="Filter and search calendar"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border transition-colors whitespace-nowrap ${
-                filtersOpen || activeFilterCount > 0
-                  ? 'bg-brand-50 dark:bg-brand-950/50 border-brand-300 dark:border-brand-700 text-brand-900 dark:text-gold-400'
-                  : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250]'
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              <span>
-                Filters{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}
+          <button
+            type="button"
+            onClick={() => onNavigate('notes')}
+            aria-label={dueReminderCount > 0 ? `Open reminders (${dueReminderCount} due)` : 'Open reminders'}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl border bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] text-stone-700 dark:text-stone-200 hover:bg-[#F4EFE0] dark:hover:bg-[#223250] transition-colors whitespace-nowrap shrink-0"
+          >
+            <BookmarkCheck className="w-4 h-4 text-amber-700 dark:text-gold-400 shrink-0" />
+            <span>Reminders</span>
+            {dueReminderCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-brand-700 dark:bg-gold-400 text-white dark:text-brand-950 text-[10px] font-bold leading-none inline-flex items-center justify-center tabular-nums">
+                {dueReminderCount > 9 ? '9+' : dueReminderCount}
               </span>
-            </button>
-          </div>
+            )}
+          </button>
 
           <button
             type="button"

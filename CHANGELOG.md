@@ -2,6 +2,11 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.35.0 — 24 Dec 2026 (Feature update)
+
+- Added a dedicated To-Do bottom-bar tab with colour-coded multi-list Keep-style checklists and notes (offline-first, no schema changes), and moved Reminders to a Calendar button plus a More menu tile.
+- Removed the Kitchen Display / Echo Show wallboard view, its sub-panels, wake-lock hook, navigation links, and settings setup section.
+
 ## v1.34.0 — 23 Dec 2026 (Feature update)
 
 - Added UK clock change occasions (`Clocks go forward (BST)` and `Clocks go back (GMT)`) plus Saturday evening heads-ups with matching 2px outline clock icons, automatic Firestore occasion syncing, and existing occasion notification handling.

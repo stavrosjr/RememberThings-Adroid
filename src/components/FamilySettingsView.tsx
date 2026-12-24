@@ -9,7 +9,6 @@ import {
   Copy,
   History,
   Link2,
-  Monitor,
   Moon,
   Palette,
   Plus,
@@ -33,7 +32,6 @@ import {
 } from '../data/categories';
 import { APP_VERSION, CHANGE_TYPE_LABELS, CHANGELOG_ENTRIES } from '../data/changelog';
 import {
-  AUTO_DISPLAY_STORAGE_KEY,
   LIMITS,
   type BankHolidayRegion,
   type FamilyEvent,
@@ -57,14 +55,12 @@ const COLOR_KEYS = PRESET_COLOR_KEYS;
 interface FamilySettingsViewProps {
   onOpenGoogleCalendar?: () => void;
   onEditEvent?: (event: FamilyEvent) => void;
-  onOpenKitchenDisplay?: () => void;
   onImportWorkRota?: (profileId?: string) => void;
 }
 
 export function FamilySettingsView({
   onOpenGoogleCalendar,
   onEditEvent,
-  onOpenKitchenDisplay,
   onImportWorkRota,
 }: FamilySettingsViewProps) {
   const {
@@ -100,15 +96,6 @@ export function FamilySettingsView({
   const [bankHolidaysOpen, setBankHolidaysOpen] = useState(false);
   const [binsOpen, setBinsOpen] = useState(false);
   const [rotasOpen, setRotasOpen] = useState(false);
-  const [kitchenOpen, setKitchenOpen] = useState(false);
-  const [autoOpenDisplay, setAutoOpenDisplay] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(AUTO_DISPLAY_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [copiedDisplayUrl, setCopiedDisplayUrl] = useState<'show8' | 'tablet' | null>(null);
 
   const [hhName, setHhName] = useState(household?.name || '');
   const [region, setRegion] = useState<BankHolidayRegion>(
@@ -172,12 +159,10 @@ export function FamilySettingsView({
   const hhDirtyRef = useRef(false);
   const lastHhIdRef = useRef(household?.id || '');
   const copyInviteTimerRef = useRef<number | null>(null);
-  const copyDisplayTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyInviteTimerRef.current !== null) window.clearTimeout(copyInviteTimerRef.current);
-      if (copyDisplayTimerRef.current !== null) window.clearTimeout(copyDisplayTimerRef.current);
     };
   }, []);
 
@@ -354,7 +339,7 @@ export function FamilySettingsView({
     <div className="space-y-3.5 sm:space-y-4 max-w-4xl">
       <PageHeader
         title="Family & settings"
-        subtitle="Manage household members, invites, bank holidays, rotas, and Kitchen display."
+        subtitle="Manage household members, invites, bank holidays, and work rotas."
       />
 
       <div className="space-y-3">
@@ -1302,139 +1287,6 @@ export function FamilySettingsView({
           {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           {theme === 'dark' ? 'Light mode' : 'Dark mode'}
         </button>
-      </section>
-
-      {/* Echo Show 8 & Kitchen tablet display mode (collapsible accordion) */}
-      <section className="bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-2xl overflow-hidden">
-        <div className="px-4 py-3 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setKitchenOpen((o) => !o)}
-            aria-expanded={kitchenOpen}
-            className="flex-1 min-w-0 text-left flex items-center justify-between gap-2"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Monitor className="w-4 h-4 text-gold-600 dark:text-gold-400 shrink-0" />
-                <h3 className="font-display text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate">
-                  Echo Show 8 &amp; Kitchen tablet
-                </h3>
-              </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                {autoOpenDisplay ? 'Auto-open enabled · Setup & display link' : 'Full-screen wallboard · Setup & display link'}
-              </p>
-            </div>
-            <ChevronDown
-              className={`w-4 h-4 text-stone-400 shrink-0 transition-transform ${kitchenOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
-
-          {onOpenKitchenDisplay && (
-            <button
-              type="button"
-              onClick={onOpenKitchenDisplay}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 dark:bg-gold-400 dark:hover:bg-gold-300 dark:text-brand-950 rounded-xl transition-colors whitespace-nowrap shrink-0"
-            >
-              <Monitor className="w-3.5 h-3.5 shrink-0" />
-              Open
-            </button>
-          )}
-        </div>
-
-        {kitchenOpen && (
-          <div className="px-4 pb-4 pt-3 border-t border-[#ECE6D6] dark:border-[#223250] space-y-3">
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              Scanner-free wallboard with dedicated Show 8 and Tablet presets, live UK clock, Today, Month, School, Work, Hospital, Birthdays, and Reminders tabs, plus full touch add, edit, and tick-off actions.
-            </p>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoOpenDisplay}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setAutoOpenDisplay(next);
-                    try {
-                      if (next) {
-                        localStorage.setItem(AUTO_DISPLAY_STORAGE_KEY, '1');
-                      } else {
-                        localStorage.removeItem(AUTO_DISPLAY_STORAGE_KEY);
-                      }
-                    } catch {
-                      // ignore storage errors
-                    }
-                    showToast(
-                      next
-                        ? 'This device will open straight into Kitchen display mode'
-                        : 'Auto-open Kitchen display turned off on this device',
-                      'success'
-                    );
-                  }}
-                  className="w-4 h-4 rounded accent-brand-700 dark:accent-gold-400 shrink-0"
-                />
-                <span className="text-xs sm:text-sm text-stone-800 dark:text-stone-200">
-                  Auto-open in Kitchen display mode on this device
-                </span>
-              </label>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {(['show8', 'tablet'] as const).map((presetKey) => {
-                  const label = presetKey === 'show8' ? 'Show 8 link' : 'Tablet link';
-                  const isCopied = copiedDisplayUrl === presetKey;
-                  return (
-                    <button
-                      key={presetKey}
-                      type="button"
-                      onClick={async () => {
-                        const displayUrl = `${window.location.origin}${window.location.pathname}?mode=display&preset=${presetKey}`;
-                        try {
-                          await navigator.clipboard.writeText(displayUrl);
-                          setCopiedDisplayUrl(presetKey);
-                          showToast(`${presetKey === 'show8' ? 'Show 8' : 'Tablet'} link copied`, 'success');
-                          if (copyDisplayTimerRef.current !== null) {
-                            window.clearTimeout(copyDisplayTimerRef.current);
-                          }
-                          copyDisplayTimerRef.current = window.setTimeout(() => {
-                            copyDisplayTimerRef.current = null;
-                            setCopiedDisplayUrl(null);
-                          }, 2200);
-                        } catch {
-                          showToast(displayUrl, 'default');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium text-stone-700 dark:text-stone-200 border border-[#DAD1BA] dark:border-[#33486E] hover:bg-[#F4EFE0] dark:hover:bg-[#223250] rounded-xl transition-colors whitespace-nowrap"
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          Copied {label}
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy {label}
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <ol className="text-xs text-stone-600 dark:text-stone-300 bg-[#FDFBF5] dark:bg-[#111A2B] border border-[#ECE6D6] dark:border-[#223250] rounded-xl px-4 py-3 space-y-1 list-decimal list-inside">
-              <li>
-                On your Echo Show 8, say <span className="font-semibold">“Alexa, open Silk”</span>.
-              </li>
-              <li>
-                Visit the copied <span className="font-mono text-[11px]">?mode=display&amp;preset=show8</span> (or <span className="font-mono text-[11px]">preset=tablet</span>) link and sign in with Google.
-              </li>
-              <li>
-                Bookmark the page in Silk and open <span className="font-semibold">Display → Full screen</span> in the top bar to hide the address bar.
-              </li>
-            </ol>
-          </div>
-        )}
       </section>
 
       {/* Device notifications & schedule briefing */}

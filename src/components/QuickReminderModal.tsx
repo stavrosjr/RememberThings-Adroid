@@ -464,7 +464,7 @@ export function QuickReminderModal({
                 className="w-4 h-4 rounded accent-brand-700 dark:accent-gold-400"
               />
               <Pin className="w-3.5 h-3.5 text-gold-600 dark:text-gold-400" />
-              <span>Pin to My Day &amp; Kitchen display</span>
+              <span>Pin to My Day</span>
             </label>
 
             {!showNotes && (

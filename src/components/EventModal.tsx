@@ -122,7 +122,6 @@ interface EventModalProps {
   editingEvent: FamilyEvent | null;
   defaultDate?: string;
   defaultCategory?: EventCategory;
-  displayMode?: boolean;
   onClose: () => void;
   onViewLetterId?: (letterId: string) => void;
   onScanAndAttach?: (event: FamilyEvent | null) => void;
@@ -134,7 +133,6 @@ export function EventModal({
   editingEvent,
   defaultDate,
   defaultCategory,
-  displayMode = false,
   onClose,
   onViewLetterId,
   onScanAndAttach,
@@ -2024,9 +2022,7 @@ export function EventModal({
                   Private event
                 </span>
                 <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
-                  {displayMode
-                    ? 'Hides from Show & Display screens immediately on save; stays visible in the main app.'
-                    : 'Hidden from Show & Display screens; stays visible in this app.'}
+                  Hidden on the calendar when private events are turned off.
                 </span>
               </div>
             </div>
@@ -2034,7 +2030,7 @@ export function EventModal({
               type="button"
               role="switch"
               aria-checked={isPrivate}
-              aria-label="Private event (hide from Show and Display screens)"
+              aria-label="Private event"
               onClick={() => setIsPrivate((prev) => !prev)}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
                 isPrivate

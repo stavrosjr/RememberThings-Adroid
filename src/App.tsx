@@ -9,7 +9,6 @@ import { EventModal } from './components/EventModal';
 const FamilySettingsView = lazy(() => import('./components/FamilySettingsView').then(m => ({ default: m.FamilySettingsView })));
 const GoogleCalendarModal = lazy(() => import('./components/GoogleCalendarModal').then(m => ({ default: m.GoogleCalendarModal })));
 const HospitalView = lazy(() => import('./components/HospitalView').then(m => ({ default: m.HospitalView })));
-const KitchenDisplayView = lazy(() => import('./components/KitchenDisplayView').then(m => ({ default: m.KitchenDisplayView })));
 import { LetterDetailView } from './components/LetterDetailView';
 const LetterScannerModal = lazy(() => import('./components/LetterScannerModal').then(m => ({ default: m.LetterScannerModal })));
 import { NotesView } from './components/NotesView';
@@ -17,6 +16,7 @@ import { CachedModeBanner, OfflineIndicator, PWAInstallBanner } from './componen
 import { QuickReminderModal } from './components/QuickReminderModal';
 const SchoolView = lazy(() => import('./components/SchoolView').then(m => ({ default: m.SchoolView })));
 import { SharedTimetableView } from './components/SharedTimetableView';
+const TodoView = lazy(() => import('./components/TodoView').then(m => ({ default: m.TodoView })));
 import { TopNav } from './components/TopNav';
 const WorkRotaImportModal = lazy(() => import('./components/WorkRotaImportModal').then(m => ({ default: m.WorkRotaImportModal })));
 const WorkView = lazy(() => import('./components/WorkView').then(m => ({ default: m.WorkView })));
@@ -25,7 +25,6 @@ import { FamilyProvider, useFamily, useToasts } from './context/FamilyContext';
 import { registerNativeBackButton } from './lib/nativePlatform';
 import { subscribeNotificationTap, type NotificationTapPayload } from './lib/notifications';
 import {
-  AUTO_DISPLAY_STORAGE_KEY,
   type AppointmentLetter,
   type AppView,
   type EventCategory,
@@ -47,6 +46,7 @@ interface NavHistoryState {
 const VALID_VIEWS = new Set<AppView>([
   'planner',
   'calendar',
+  'todo',
   'work',
   'hospital',
   'letter',
@@ -59,6 +59,7 @@ const VALID_VIEWS = new Set<AppView>([
 const VIEW_LABELS: Record<AppView, string> = {
   planner: 'My Day',
   calendar: 'Calendar',
+  todo: 'To-Do',
   work: 'Work',
   hospital: 'Hospital',
   letter: 'Letter',
@@ -135,17 +136,6 @@ function WorkspaceShell() {
 
   const [activeView, setActiveView] = useState<AppView>('planner');
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [kitchenDisplayOpen, setKitchenDisplayOpen] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const mode = params.get('mode');
-      if (mode === 'display') return true;
-      if (mode === 'standard') return false;
-      return localStorage.getItem(AUTO_DISPLAY_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
 
   // Event add/edit drawer state
   const [eventModalOpen, setEventModalOpen] = useState(false);
@@ -212,11 +202,6 @@ function WorkspaceShell() {
   const activeViewRef = useRef<AppView>('planner');
   const viewingLetterIdRef = useRef<string | null>(null);
   const letterReturnViewRef = useRef<AppView>('hospital');
-  const kitchenDisplayOpenRef = useRef(kitchenDisplayOpen);
-
-  useEffect(() => {
-    kitchenDisplayOpenRef.current = kitchenDisplayOpen;
-  }, [kitchenDisplayOpen]);
 
   useEffect(() => {
     activeViewRef.current = activeView;
@@ -558,26 +543,8 @@ function WorkspaceShell() {
     });
   }, []);
 
-  const syncDisplayQueryParam = (open: boolean) => {
-    try {
-      const url = new URL(window.location.href);
-      if (open) {
-        url.searchParams.set('mode', 'display');
-      } else {
-        url.searchParams.delete('mode');
-        url.searchParams.delete('preset');
-      }
-      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-    } catch {
-      // ignore URL update restrictions in embedded frames
-    }
-  };
-
   const applyNotificationTap = useCallback(
     (payload: NotificationTapPayload) => {
-      if (kitchenDisplayOpenRef.current) {
-        setKitchenDisplayOpen(false);
-      }
       if (payload.view === 'letter' && payload.letterId) {
         openLetterScreen(payload.letterId, null);
         return;
@@ -612,10 +579,6 @@ function WorkspaceShell() {
 
   useEffect(() => {
     return registerNativeBackButton(() => {
-      if (kitchenDisplayOpenRef.current) {
-        setKitchenDisplayOpen(false);
-        return true;
-      }
       if (activeModalRef.current !== 'none') {
         closeAllModalsLocal();
         return true;
@@ -707,51 +670,20 @@ function WorkspaceShell() {
     pushOrReplaceModal('reminder', hadModal);
   };
 
-  const openKitchenDisplay = () => {
-    closeAllModalsLocal();
-    setKitchenDisplayOpen(true);
-    syncDisplayQueryParam(true);
-  };
-
-  const exitKitchenDisplay = () => {
-    setKitchenDisplayOpen(false);
-    syncDisplayQueryParam(false);
-  };
-
   return (
     <div className="min-h-screen bg-[#FDFBF5] dark:bg-[#0D1422] text-stone-900 dark:text-stone-100 flex flex-col">
-      {kitchenDisplayOpen ? (
-        <ErrorBoundary
-          variant="page"
-          scopeLabel="Kitchen display"
-          resetKey={kitchenDisplayOpen}
-          onDismiss={exitKitchenDisplay}
-          dismissLabel="Exit display"
-        >
-          <Suspense fallback={<div className="flex items-center justify-center p-12 min-h-[300px]"><div className="w-8 h-8 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" /></div>}>
-            <KitchenDisplayView
-              onExit={exitKitchenDisplay}
-              onAddEvent={openAddEvent}
-              onAddReminder={openAddReminder}
-              onEditEvent={openEditEvent}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      ) : (
-        <>
-          <TopNav
-            activeView={activeView}
-            onSelectView={navigateToView}
-            onAddEvent={() => openAddEvent()}
-            onAddReminder={() => openAddReminder()}
-            onAddBirthday={() => openAddEvent({ category: 'occasion' })}
-            onScanLetter={() => openScanner(null)}
-            onImportWorkRota={() => openWorkRota()}
-            onOpenGoogleCalendar={() => openGoogleCalendar(null)}
-            onOpenKitchenDisplay={openKitchenDisplay}
-            mobileMoreOpen={mobileMoreOpen}
-            onSetMobileMoreOpen={handleSetMobileMoreOpen}
-          />
+      <TopNav
+        activeView={activeView}
+        onSelectView={navigateToView}
+        onAddEvent={() => openAddEvent()}
+        onAddReminder={() => openAddReminder()}
+        onAddBirthday={() => openAddEvent({ category: 'occasion' })}
+        onScanLetter={() => openScanner(null)}
+        onImportWorkRota={() => openWorkRota()}
+        onOpenGoogleCalendar={() => openGoogleCalendar(null)}
+        mobileMoreOpen={mobileMoreOpen}
+        onSetMobileMoreOpen={handleSetMobileMoreOpen}
+      />
 
           <main className="flex-1 w-full max-w-[1400px] mx-auto px-safe pt-3.5 sm:pt-5 pb-[calc(5.25rem+var(--safe-bottom))] md:pb-[calc(2.5rem+var(--safe-bottom))]">
             <PWAInstallBanner />
@@ -833,13 +765,14 @@ function WorkspaceShell() {
                       onEditEvent={openEditEvent}
                       onAddEvent={openAddEvent}
                     />
+                  ) : activeView === 'todo' ? (
+                    <TodoView />
                   ) : activeView === 'notes' ? (
                     <NotesView onAddReminder={() => openAddReminder()} />
                   ) : (
                     <FamilySettingsView
                       onOpenGoogleCalendar={() => openGoogleCalendar(null)}
                       onEditEvent={openEditEvent}
-                      onOpenKitchenDisplay={openKitchenDisplay}
                       onImportWorkRota={(profileId) => openWorkRota(profileId)}
                     />
                   )}
@@ -847,8 +780,6 @@ function WorkspaceShell() {
               </ErrorBoundary>
             )}
           </main>
-        </>
-      )}
 
       <ErrorBoundary
         variant="modal"
@@ -861,10 +792,9 @@ function WorkspaceShell() {
           editingEvent={editingEvent}
           defaultDate={defaultEventDate}
           defaultCategory={defaultEventCategory}
-          displayMode={kitchenDisplayOpen}
           onClose={dismissModalWithHistory}
           onViewLetterId={(lid) => openLetterScreen(lid, null)}
-          onScanAndAttach={kitchenDisplayOpen ? undefined : (evt) => openScanner(evt)}
+          onScanAndAttach={(evt) => openScanner(evt)}
           onSyncToGoogle={(evt) => openGoogleCalendar(evt)}
         />
       </ErrorBoundary>

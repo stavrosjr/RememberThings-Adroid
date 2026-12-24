@@ -11,8 +11,8 @@ import {
   ChevronDown,
   GraduationCap,
   LayoutGrid,
+  ListTodo,
   LogOut,
-  Monitor,
   Moon,
   Plus,
   Settings,
@@ -36,7 +36,6 @@ interface TopNavProps {
   onScanLetter: () => void;
   onImportWorkRota?: () => void;
   onOpenGoogleCalendar?: () => void;
-  onOpenKitchenDisplay?: () => void;
   mobileMoreOpen?: boolean;
   onSetMobileMoreOpen?: (open: boolean) => void;
 }
@@ -44,6 +43,7 @@ interface TopNavProps {
 const DESKTOP_NAV: Array<{ id: AppView; label: string }> = [
   { id: 'planner', label: 'My Day' },
   { id: 'calendar', label: 'Calendar' },
+  { id: 'todo', label: 'To-Do' },
   { id: 'school', label: 'School' },
   { id: 'hospital', label: 'Hospital' },
   { id: 'work', label: 'Work' },
@@ -59,7 +59,6 @@ export function TopNav({
   onScanLetter,
   onImportWorkRota,
   onOpenGoogleCalendar,
-  onOpenKitchenDisplay,
   mobileMoreOpen: controlledMoreOpen,
   onSetMobileMoreOpen,
 }: TopNavProps) {
@@ -158,6 +157,7 @@ export function TopNav({
   const initials = deriveInitials(user?.displayName || user?.email || 'R');
   const moreTabActive =
     mobileMoreOpen ||
+    activeView === 'notes' ||
     activeView === 'work' ||
     activeView === 'birthdays' ||
     activeView === 'settings';
@@ -425,21 +425,6 @@ export function TopNav({
                     </span>
                   </button>
 
-                  {onOpenKitchenDisplay && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onOpenKitchenDisplay();
-                      }}
-                      className="w-full px-3.5 py-2.5 text-left text-sm text-stone-700 dark:text-stone-200 hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] flex items-center gap-2.5"
-                    >
-                      <Monitor className="w-4 h-4 text-gold-600 dark:text-gold-400" />
-                      Kitchen display
-                    </button>
-                  )}
-
                   {onOpenGoogleCalendar && (
                     <button
                       type="button"
@@ -523,7 +508,7 @@ export function TopNav({
             [
               { id: 'planner', label: 'My Day', icon: CalendarCheck },
               { id: 'calendar', label: 'Calendar', icon: Calendar },
-              { id: 'notes', label: 'Reminders', icon: BookmarkCheck, count: dueReminderCount },
+              { id: 'todo', label: 'To-Do', icon: ListTodo },
               { id: 'school', label: 'School', icon: GraduationCap },
               { id: 'hospital', label: 'Hospital', icon: Stethoscope },
             ] as const
@@ -532,7 +517,6 @@ export function TopNav({
             const active =
               !mobileMoreOpen &&
               (activeView === tab.id || (tab.id === 'hospital' && activeView === 'letter'));
-            const badgeCount = 'count' in tab ? tab.count : 0;
             return (
               <button
                 key={tab.id}
@@ -560,14 +544,6 @@ export function TopNav({
                   }`}
                 >
                   <Icon className="w-[18px] h-[18px] shrink-0" />
-                  {badgeCount > 0 && (
-                    <span
-                      aria-label={`${badgeCount} due`}
-                      className="absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-brand-700 dark:bg-gold-400 text-white dark:text-brand-950 text-[9px] font-bold leading-none flex items-center justify-center tabular-nums"
-                    >
-                      {badgeCount > 9 ? '9+' : badgeCount}
-                    </span>
-                  )}
                 </span>
                 <span className="text-[10px] sm:text-[11px] tracking-tight leading-none truncate max-w-full">
                   {tab.label}
@@ -657,6 +633,31 @@ export function TopNav({
 
             {/* 2-Column Icon Tile Grid */}
             <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  closeBeforeNavigate();
+                  onSelectView('notes');
+                }}
+                className={`min-h-[68px] p-3 rounded-2xl border text-left flex items-center gap-3 active:scale-[0.98] transition-all ${
+                  activeView === 'notes'
+                    ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-gold-500/70'
+                    : 'bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45]'
+                }`}
+              >
+                <span className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-gold-400/20 text-amber-800 dark:text-gold-300 flex items-center justify-center shrink-0">
+                  <BookmarkCheck className="w-4.5 h-4.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100 truncate leading-tight">
+                    Reminders
+                  </span>
+                  <span className="block text-[11px] text-stone-500 dark:text-stone-400 truncate tabular-nums mt-0.5">
+                    {dueReminderCount > 0 ? `${dueReminderCount} due` : 'Notes & dates'}
+                  </span>
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -752,29 +753,6 @@ export function TopNav({
                   </span>
                 </span>
               </button>
-
-              {onOpenKitchenDisplay && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeBeforeNavigate();
-                    onOpenKitchenDisplay();
-                  }}
-                  className="min-h-[68px] p-3 rounded-2xl border bg-white dark:bg-[#152036] border-[#E6DFCC] dark:border-[#283A5C] hover:bg-[#F9F5E8] dark:hover:bg-[#1C2A45] text-left flex items-center gap-3 active:scale-[0.98] transition-all"
-                >
-                  <span className="w-9 h-9 rounded-xl bg-gold-100 dark:bg-gold-400/18 text-gold-700 dark:text-gold-400 flex items-center justify-center shrink-0">
-                    <Monitor className="w-4.5 h-4.5" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100 truncate leading-tight">
-                      Kitchen board
-                    </span>
-                    <span className="block text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                      Echo Show / tablet
-                    </span>
-                  </span>
-                </button>
-              )}
 
               {onOpenGoogleCalendar && (
                 <button

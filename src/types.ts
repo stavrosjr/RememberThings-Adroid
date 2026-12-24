@@ -47,6 +47,7 @@ export type ReminderTopic = 'renewal' | 'school' | 'health' | 'home' | 'pet' | '
 export type AppView =
   | 'planner'
   | 'calendar'
+  | 'todo'
   | 'work'
   | 'hospital'
   | 'letter'
@@ -54,6 +55,61 @@ export type AppView =
   | 'birthdays'
   | 'notes'
   | 'settings';
+
+export type TodoColorId =
+  | 'default'
+  | 'blue'
+  | 'gold'
+  | 'sage'
+  | 'rose'
+  | 'violet'
+  | 'peach'
+  | 'teal';
+
+export type TodoCardKind = 'checklist' | 'note';
+
+export interface TodoCheckItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TodoList {
+  id: string;
+  name: string;
+  color: TodoColorId;
+  order: number;
+  isVirtualDefault?: boolean;
+}
+
+export interface TodoCard {
+  id: string;
+  listId: string;
+  title: string;
+  kind: TodoCardKind;
+  tint: TodoColorId | '';
+  pinned: boolean;
+  items: TodoCheckItem[];
+  body: string;
+}
+
+export interface TodoListDraftInput {
+  id?: string;
+  name: string;
+  color: TodoColorId;
+  order?: number;
+}
+
+export interface TodoCardDraftInput {
+  id?: string;
+  listId: string;
+  title: string;
+  kind: TodoCardKind;
+  tint: TodoColorId | '';
+  pinned: boolean;
+  items: TodoCheckItem[];
+  body: string;
+}
 
 export interface ChecklistItem {
   id: string;
@@ -556,8 +612,4 @@ export const PATTERNS = {
   JPEG_DATA_URL: /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/,
   HEX_COLOR: /^#[0-9a-fA-F]{6}$/,
 } as const;
-
-export const AUTO_DISPLAY_STORAGE_KEY = 'rememberthings_auto_display';
-export const DISPLAY_PRESET_STORAGE_KEY = 'rememberthings_display_preset';
-export type DisplayPreset = 'show8' | 'tablet';
 

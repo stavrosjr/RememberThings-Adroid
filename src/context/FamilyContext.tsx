@@ -118,10 +118,27 @@ import {
   type TimetableRotation,
   type TimetableWeekCode,
   type TimetableWeekStyle,
+  type TodoCard,
+  type TodoCardDraftInput,
+  type TodoList,
+  type TodoListDraftInput,
   type WorkRotaConfig,
   type WorkRotaImportUndoSnapshot,
   type WorkShiftDefaults,
 } from '../types';
+import {
+  DEFAULT_TODO_LIST_ID,
+  TODO_LIST_ID_PREFIX,
+  TODO_LIST_NAME_MAX,
+  isTodoReminderDoc,
+  makeTodoCardId,
+  makeTodoListId,
+  parseTodoCards,
+  parseTodoLists,
+  sanitizeTodoCheckItems,
+  serializeTodoCardMeta,
+  serializeTodoListMeta,
+} from '../utils/todoUtils';
 import {
   BIN_CACHE_TTL_MS,
   BIN_EVENT_ID_PREFIX,
@@ -309,6 +326,8 @@ interface FamilyContextValue {
   profiles: FamilyProfile[];
   events: FamilyEvent[];
   reminders: ReminderNote[];
+  todoLists: TodoList[];
+  todoCards: TodoCard[];
   timetables: SchoolTimetable[];
   workRotas: WorkRotaConfig[];
   lastWorkRotaUndoSnapshot: WorkRotaImportUndoSnapshot | null;
@@ -396,6 +415,11 @@ interface FamilyContextValue {
   toggleReminderComplete: (reminder: ReminderNote) => Promise<void>;
   toggleReminderPin: (reminder: ReminderNote) => Promise<void>;
   deleteReminder: (reminderId: string) => Promise<void>;
+  saveTodoList: (input: TodoListDraftInput) => Promise<TodoList | null>;
+  deleteTodoList: (listId: string) => Promise<void>;
+  saveTodoCard: (input: TodoCardDraftInput) => Promise<TodoCard | null>;
+  toggleTodoCardPin: (card: TodoCard) => Promise<void>;
+  deleteTodoCard: (cardId: string) => Promise<void>;
   loadLetters: (force?: boolean) => Promise<void>;
   loadMoreLetters: () => Promise<void>;
   loadMoreEvents: () => void;
@@ -828,6 +852,13 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hasHousehold, bankHolidayRegion]);
 
+  const scheduledReminders = useMemo(
+    () => reminders.filter((r) => !isTodoReminderDoc(r)),
+    [reminders]
+  );
+  const todoLists = useMemo(() => parseTodoLists(reminders), [reminders]);
+  const todoCards = useMemo(() => parseTodoCards(reminders), [reminders]);
+
   // Schedule rolling notifications whenever household data changes (native Android & Web/PWA)
   useEffect(() => {
     if (!hasHousehold || dataLoading) return;
@@ -836,7 +867,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     const timerId = window.setTimeout(() => {
       void reconcileLocalNotifications({
         events,
-        reminders,
+        reminders: scheduledReminders,
         letters,
         timetables,
         profiles,
@@ -845,7 +876,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       });
     }, 450);
     return () => window.clearTimeout(timerId);
-  }, [hasHousehold, dataLoading, events, reminders, letters, timetables, profiles, publicBankHolidays]);
+  }, [hasHousehold, dataLoading, events, scheduledReminders, letters, timetables, profiles, publicBankHolidays]);
 
   // Surface delayed sync errors for writes originally queued while offline
   useEffect(() => {
@@ -883,7 +914,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         if (prefs.enabled) {
           void reconcileLocalNotifications({
             events: eventsRef.current,
-            reminders: remindersRef.current,
+            reminders: remindersRef.current.filter((r) => !isTodoReminderDoc(r)),
             letters: lettersRef.current,
             timetables: timetablesRef.current,
             profiles: profilesRef.current,
@@ -5246,6 +5277,338 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [household, householdRoot, runResilientMutation]
   );
 
+  const saveTodoList = useCallback(
+    async (input: TodoListDraftInput): Promise<TodoList | null> => {
+      if (!user || !household) return null;
+      const name = input.name.replace(/\s+/g, ' ').trim().slice(0, TODO_LIST_NAME_MAX);
+      if (!name) throw new Error('Enter a list name.');
+      const listId =
+        input.id && PATTERNS.ID.test(input.id) && input.id.startsWith(TODO_LIST_ID_PREFIX)
+          ? input.id
+          : makeTodoListId();
+      const existingDoc = remindersRef.current.find((r) => r.id === listId);
+      const currentLists = parseTodoLists(remindersRef.current);
+      const existingList = currentLists.find((l) => l.id === listId);
+      const order =
+        typeof input.order === 'number' && Number.isFinite(input.order)
+          ? input.order
+          : existingList && !existingList.isVirtualDefault
+            ? existingList.order
+            : currentLists.reduce((max, l) => Math.max(max, l.order), -1) + 1;
+      const notes = serializeTodoListMeta(input.color, order);
+      const path = `${householdRoot}/${household.id}/reminders/${listId}`;
+
+      const nextDoc: ReminderNote = {
+        id: listId,
+        householdId: household.id,
+        title: name,
+        topic: 'other',
+        dueDate: '',
+        pinned: false,
+        completed: false,
+        memberIds: [],
+        notes,
+        recurrence: 'none',
+        recurrenceConfig: null,
+        recurrenceCompleted: 0,
+        createdBy: existingDoc?.createdBy || user.uid,
+      };
+      const { id: _docId, ...docPayload } = nextDoc;
+      const ops: PendingWriteOp[] = [
+        existingDoc
+          ? {
+              kind: 'update',
+              path,
+              data: {
+                title: name,
+                topic: 'other',
+                dueDate: '',
+                pinned: false,
+                completed: false,
+                memberIds: [],
+                notes,
+                recurrence: 'none',
+                recurrenceConfig: null,
+                recurrenceCompleted: 0,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL,
+              },
+            }
+          : {
+              kind: 'set',
+              path,
+              data: {
+                ...docPayload,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL,
+              },
+            },
+      ];
+
+      await runResilientMutation({
+        label: existingDoc ? `Update list "${name}"` : `Create list "${name}"`,
+        ops,
+        applyOptimistic: () => {
+          const nextReminders = sortRemindersList([
+            nextDoc,
+            ...remindersRef.current.filter((r) => r.id !== listId),
+          ]);
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          return { reminders: nextReminders };
+        },
+        onlineSuccessToast: {
+          message: existingDoc ? `Updated "${name}"` : `Created "${name}"`,
+          tone: 'success',
+        },
+        errorFallbackPath: path,
+        errorOperationType: existingDoc ? OperationType.UPDATE : OperationType.CREATE,
+      });
+
+      return { id: listId, name, color: input.color, order };
+    },
+    [user, household, householdRoot, runResilientMutation, sortRemindersList]
+  );
+
+  const deleteTodoList = useCallback(
+    async (listId: string) => {
+      if (!household) return;
+      const allCards = parseTodoCards(remindersRef.current);
+      const cardsInList = allCards.filter((c) => c.listId === listId);
+      const hasListDoc = remindersRef.current.some((r) => r.id === listId);
+      const idsToDelete = [
+        ...(hasListDoc ? [listId] : []),
+        ...cardsInList.map((c) => c.id),
+      ];
+      if (idsToDelete.length === 0) return;
+      const idSet = new Set(idsToDelete);
+      const basePath = `${householdRoot}/${household.id}/reminders`;
+      const ops: PendingWriteOp[] = idsToDelete.map((docId) => ({
+        kind: 'delete',
+        path: `${basePath}/${docId}`,
+      }));
+
+      await runResilientMutation({
+        label: 'Delete to-do list',
+        ops,
+        applyOptimistic: () => {
+          const nextReminders = remindersRef.current.filter((r) => !idSet.has(r.id));
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          return { reminders: nextReminders };
+        },
+        onlineSuccessToast: { message: 'List deleted', tone: 'default' },
+        errorFallbackPath: basePath,
+        errorOperationType: OperationType.DELETE,
+      });
+    },
+    [household, householdRoot, runResilientMutation]
+  );
+
+  const saveTodoCard = useCallback(
+    async (input: TodoCardDraftInput): Promise<TodoCard | null> => {
+      if (!user || !household) return null;
+      const cleanItems = input.kind === 'checklist' ? sanitizeTodoCheckItems(input.items) : [];
+      const cleanBody = input.kind === 'note' ? input.body.trim() : '';
+      const rawTitle = input.title.replace(/\s+/g, ' ').trim();
+      const title = (
+        rawTitle ||
+        (input.kind === 'note' ? cleanBody.split('\n')[0]?.slice(0, 60) : 'Checklist') ||
+        'Untitled'
+      ).slice(0, LIMITS.REMINDER_TITLE_MAX);
+      const safeListId = PATTERNS.ID.test(input.listId) ? input.listId : DEFAULT_TODO_LIST_ID;
+      const serialized = serializeTodoCardMeta({
+        listId: safeListId,
+        kind: input.kind,
+        tint: input.tint,
+        body: cleanBody,
+        items: cleanItems,
+      });
+      if (!serialized.ok) {
+        showToast(serialized.error, 'error');
+        throw new Error(serialized.error);
+      }
+
+      const cardId =
+        input.id && PATTERNS.ID.test(input.id) && input.id.startsWith('todoc_')
+          ? input.id
+          : makeTodoCardId();
+      const existingDoc = remindersRef.current.find((r) => r.id === cardId);
+      const basePath = `${householdRoot}/${household.id}/reminders`;
+      const path = `${basePath}/${cardId}`;
+      const allDone =
+        input.kind === 'checklist' &&
+        cleanItems.length > 0 &&
+        cleanItems.every((it) => it.done);
+
+      const nextDoc: ReminderNote = {
+        id: cardId,
+        householdId: household.id,
+        title,
+        topic: 'other',
+        dueDate: '',
+        pinned: Boolean(input.pinned),
+        completed: allDone,
+        memberIds: [],
+        notes: serialized.notes,
+        recurrence: 'none',
+        recurrenceConfig: null,
+        recurrenceCompleted: 0,
+        createdBy: existingDoc?.createdBy || user.uid,
+      };
+      const { id: _cardDocId, ...cardPayload } = nextDoc;
+
+      const ops: PendingWriteOp[] = [];
+      let virtualGeneralDoc: ReminderNote | null = null;
+      const hasAnyPersistedList = remindersRef.current.some((r) =>
+        r.id.startsWith(TODO_LIST_ID_PREFIX)
+      );
+      if (!hasAnyPersistedList && safeListId === DEFAULT_TODO_LIST_ID) {
+        virtualGeneralDoc = {
+          id: DEFAULT_TODO_LIST_ID,
+          householdId: household.id,
+          title: 'General',
+          topic: 'other',
+          dueDate: '',
+          pinned: false,
+          completed: false,
+          memberIds: [],
+          notes: serializeTodoListMeta('blue', 0),
+          recurrence: 'none',
+          recurrenceConfig: null,
+          recurrenceCompleted: 0,
+          createdBy: user.uid,
+        };
+        const { id: _listId, ...listPayload } = virtualGeneralDoc;
+        ops.push({
+          kind: 'set',
+          path: `${basePath}/${DEFAULT_TODO_LIST_ID}`,
+          data: {
+            ...listPayload,
+            createdAt: SERVER_TIMESTAMP_SENTINEL,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL,
+          },
+        });
+      }
+
+      ops.push(
+        existingDoc
+          ? {
+              kind: 'update',
+              path,
+              data: {
+                title,
+                topic: 'other',
+                dueDate: '',
+                pinned: Boolean(input.pinned),
+                completed: allDone,
+                memberIds: [],
+                notes: serialized.notes,
+                recurrence: 'none',
+                recurrenceConfig: null,
+                recurrenceCompleted: 0,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL,
+              },
+            }
+          : {
+              kind: 'set',
+              path,
+              data: {
+                ...cardPayload,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL,
+              },
+            }
+      );
+
+      await runResilientMutation({
+        label: existingDoc ? `Update "${title}"` : `Add "${title}"`,
+        ops,
+        applyOptimistic: () => {
+          const filtered = remindersRef.current.filter(
+            (r) => r.id !== cardId && (!virtualGeneralDoc || r.id !== DEFAULT_TODO_LIST_ID)
+          );
+          const nextReminders = sortRemindersList([
+            nextDoc,
+            ...(virtualGeneralDoc ? [virtualGeneralDoc] : []),
+            ...filtered,
+          ]);
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          return { reminders: nextReminders };
+        },
+        errorFallbackPath: path,
+        errorOperationType: existingDoc ? OperationType.UPDATE : OperationType.CREATE,
+      });
+
+      return {
+        id: cardId,
+        listId: safeListId,
+        title,
+        kind: input.kind,
+        tint: input.tint,
+        pinned: Boolean(input.pinned),
+        items: cleanItems,
+        body: cleanBody,
+      };
+    },
+    [user, household, householdRoot, runResilientMutation, sortRemindersList, showToast]
+  );
+
+  const toggleTodoCardPin = useCallback(
+    async (card: TodoCard) => {
+      if (!household) return;
+      const path = `${householdRoot}/${household.id}/reminders/${card.id}`;
+      const nextPinned = !card.pinned;
+      await runResilientMutation({
+        label: nextPinned ? `Pin "${card.title}"` : `Unpin "${card.title}"`,
+        ops: [
+          {
+            kind: 'update',
+            path,
+            data: {
+              pinned: nextPinned,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL,
+            },
+          },
+        ],
+        applyOptimistic: () => {
+          const nextReminders = sortRemindersList(
+            remindersRef.current.map((r) =>
+              r.id === card.id ? { ...r, pinned: nextPinned } : r
+            )
+          );
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          return { reminders: nextReminders };
+        },
+        errorFallbackPath: path,
+        errorOperationType: OperationType.UPDATE,
+      });
+    },
+    [household, householdRoot, runResilientMutation, sortRemindersList]
+  );
+
+  const deleteTodoCard = useCallback(
+    async (cardId: string) => {
+      if (!household) return;
+      const path = `${householdRoot}/${household.id}/reminders/${cardId}`;
+      await runResilientMutation({
+        label: 'Delete card',
+        ops: [{ kind: 'delete', path }],
+        applyOptimistic: () => {
+          const nextReminders = remindersRef.current.filter((r) => r.id !== cardId);
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          return { reminders: nextReminders };
+        },
+        onlineSuccessToast: { message: 'Card deleted', tone: 'default' },
+        errorFallbackPath: path,
+        errorOperationType: OperationType.DELETE,
+      });
+    },
+    [household, householdRoot, runResilientMutation]
+  );
+
   const mapLetterDoc = useCallback((id: string, data: Record<string, unknown>, hhId: string): AppointmentLetter => {
     const rawUrl = typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '';
     const eventId = typeof data.eventId === 'string' ? data.eventId : '';
@@ -7065,7 +7428,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       accessMembers,
       profiles,
       events,
-      reminders,
+      reminders: scheduledReminders,
+      todoLists,
+      todoCards,
       timetables,
       workRotas,
       lastWorkRotaUndoSnapshot,
@@ -7126,6 +7491,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderComplete,
       toggleReminderPin,
       deleteReminder,
+      saveTodoList,
+      deleteTodoList,
+      saveTodoCard,
+      toggleTodoCardPin,
+      deleteTodoCard,
       loadLetters,
       loadMoreLetters,
       loadMoreEvents,
@@ -7159,7 +7529,9 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       accessMembers,
       profiles,
       events,
-      reminders,
+      scheduledReminders,
+      todoLists,
+      todoCards,
       timetables,
       workRotas,
       lastWorkRotaUndoSnapshot,
@@ -7219,6 +7591,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       toggleReminderComplete,
       toggleReminderPin,
       deleteReminder,
+      saveTodoList,
+      deleteTodoList,
+      saveTodoCard,
+      toggleTodoCardPin,
+      deleteTodoCard,
       loadLetters,
       loadMoreLetters,
       loadMoreEvents,

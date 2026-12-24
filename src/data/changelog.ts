@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.34.0';
+export const APP_VERSION = '1.35.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,16 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.35.0',
+    changeType: 'minor',
+    date: '24 Dec 2026',
+    title: 'Add multi-list To-Do tab & remove Kitchen board view',
+    items: [
+      'Added a dedicated To-Do bottom-bar tab with colour-coded multi-list Keep-style checklists and notes (offline-first, no schema changes), and moved Reminders to a Calendar button plus a More menu tile.',
+      'Removed the Kitchen Display / Echo Show wallboard view, its sub-panels, wake-lock hook, navigation links, and settings setup section.',
+    ],
+  },
   {
     version: '1.34.0',
     changeType: 'minor',
