@@ -34,7 +34,9 @@ export type UKOccasionIconKey =
   | 'flame'
   | 'remembrance'
   | 'tree'
-  | 'sparkles';
+  | 'sparkles'
+  | 'clock-forward'
+  | 'clock-back';
 
 export interface UKOccasion {
   id: string;
@@ -99,6 +101,16 @@ function getNthWeekdayOfMonthISO(
   return toISODate(new Date(year, monthIndex, dayOfMonth));
 }
 
+function getLastWeekdayOfMonthISO(
+  year: number,
+  monthIndex: number,
+  weekday: number // 0 = Sun .. 6 = Sat
+): string {
+  const lastDay = new Date(year, monthIndex + 1, 0);
+  const offset = (lastDay.getDay() - weekday + 7) % 7;
+  return toISODate(new Date(year, monthIndex, lastDay.getDate() - offset));
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -123,6 +135,10 @@ export function getUKOccasionsForYear(
   const motheringSundayISO = addDaysISO(easterISO, -21);
   const fathersDayISO = getNthWeekdayOfMonthISO(year, 5, 0, 3); // 3rd Sunday in June
   const remembranceSundayISO = getNthWeekdayOfMonthISO(year, 10, 0, 2); // 2nd Sunday in Nov
+  const clocksForwardISO = getLastWeekdayOfMonthISO(year, 2, 0); // Last Sunday in March
+  const clocksForwardEveISO = addDaysISO(clocksForwardISO, -1);
+  const clocksBackISO = getLastWeekdayOfMonthISO(year, 9, 0); // Last Sunday in October
+  const clocksBackEveISO = addDaysISO(clocksBackISO, -1);
 
   const occasions: UKOccasion[] = [
     {
@@ -260,6 +276,54 @@ export function getUKOccasionsForYear(
       icon: 'sparkles',
       iconColorClass: 'text-indigo-600 dark:text-gold-400',
       badgeBgClass: 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-gold-300',
+    },
+    {
+      id: `${year}-clocks-forward-eve`,
+      slug: 'clocks-forward-eve',
+      name: 'Clocks go forward tonight (BST)',
+      shortName: 'Clocks forward tonight',
+      dateISO: clocksForwardEveISO,
+      categoryLabel: 'UK occasion',
+      description: 'Heads-up · Clocks go forward 1 hour tonight at 01:00 GMT (lose 1 hour).',
+      icon: 'clock-forward',
+      iconColorClass: 'text-amber-600 dark:text-amber-400',
+      badgeBgClass: 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+    },
+    {
+      id: `${year}-clocks-forward`,
+      slug: 'clocks-forward',
+      name: 'Clocks go forward (BST)',
+      shortName: 'Clocks forward',
+      dateISO: clocksForwardISO,
+      categoryLabel: 'UK occasion',
+      description: 'British Summer Time starts · Clocks go forward 1 hour at 01:00 GMT.',
+      icon: 'clock-forward',
+      iconColorClass: 'text-amber-600 dark:text-amber-400',
+      badgeBgClass: 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+    },
+    {
+      id: `${year}-clocks-back-eve`,
+      slug: 'clocks-back-eve',
+      name: 'Clocks go back tonight (GMT)',
+      shortName: 'Clocks back tonight',
+      dateISO: clocksBackEveISO,
+      categoryLabel: 'UK occasion',
+      description: 'Heads-up · Clocks go back 1 hour tonight at 02:00 BST (extra hour).',
+      icon: 'clock-back',
+      iconColorClass: 'text-sky-600 dark:text-sky-400',
+      badgeBgClass: 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300',
+    },
+    {
+      id: `${year}-clocks-back`,
+      slug: 'clocks-back',
+      name: 'Clocks go back (GMT)',
+      shortName: 'Clocks back',
+      dateISO: clocksBackISO,
+      categoryLabel: 'UK occasion',
+      description: 'British Summer Time ends · Clocks go back 1 hour at 02:00 BST.',
+      icon: 'clock-back',
+      iconColorClass: 'text-sky-600 dark:text-sky-400',
+      badgeBgClass: 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300',
     },
   ];
 

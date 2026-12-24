@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.33.7';
+export const APP_VERSION = '1.34.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.34.0',
+    changeType: 'minor',
+    date: '23 Dec 2026',
+    title: 'Add UK clock change occasions & Saturday heads-ups',
+    items: [
+      'Added Clocks go forward (BST), Clocks go back (GMT), and Saturday evening heads-up occasions with matching 2px outline clock icons, automatic Firestore occasion syncing, and existing occasion notification handling.',
+    ],
+  },
   {
     version: '1.33.7',
     changeType: 'patch',

@@ -303,6 +303,64 @@ export function OccasionIcon({ icon, className = 'w-4 h-4' }: OccasionIconProps)
         </svg>
       );
 
+    case 'clock-forward':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          {/* Clock dial arc with open top-right for clockwise arrow */}
+          <path
+            d="M21 12a9 9 0 1 1-3.2-6.9"
+            className="stroke-amber-600 dark:stroke-amber-400"
+          />
+          {/* Clockwise arrow head */}
+          <path
+            d="M18 2v3.5h-3.5"
+            className="stroke-amber-600 dark:stroke-amber-400"
+          />
+          {/* Hands pointing forward (+1h) */}
+          <path
+            d="M12 7v5l3 2"
+            className="stroke-orange-500 dark:stroke-amber-300"
+          />
+        </svg>
+      );
+
+    case 'clock-back':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          {/* Clock dial arc with open top-left for anti-clockwise arrow */}
+          <path
+            d="M3 12a9 9 0 1 0 3.2-6.9"
+            className="stroke-sky-600 dark:stroke-sky-400"
+          />
+          {/* Anti-clockwise arrow head */}
+          <path
+            d="M6 2v3.5h3.5"
+            className="stroke-sky-600 dark:stroke-sky-400"
+          />
+          {/* Hands pointing back (-1h) */}
+          <path
+            d="M12 7v5l-3 2"
+            className="stroke-indigo-500 dark:stroke-sky-300"
+          />
+        </svg>
+      );
+
     case 'sparkles':
     default:
       return (

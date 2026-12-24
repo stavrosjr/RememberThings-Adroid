@@ -2,6 +2,10 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.34.0 — 23 Dec 2026 (Feature update)
+
+- Added UK clock change occasions (`Clocks go forward (BST)` and `Clocks go back (GMT)`) plus Saturday evening heads-ups with matching 2px outline clock icons, automatic Firestore occasion syncing, and existing occasion notification handling.
+
 ## v1.33.7 — 23 Dec 2026 (Fix & polish)
 
 - Synced computed UK occasions (including St David's Day for Wales) into household Firestore events under category `occasion` for companion apps while preventing duplicate UI entries.
