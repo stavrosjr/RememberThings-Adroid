@@ -3,6 +3,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  EyeOff,
   FileText,
   Palette,
   Pencil,
@@ -54,6 +55,7 @@ interface ListSheetState {
   editingListId?: string;
   name: string;
   color: TodoColorId;
+  isPrivate: boolean;
 }
 
 export function TodoView() {
@@ -89,6 +91,7 @@ export function TodoView() {
     open: false,
     name: '',
     color: 'blue',
+    isPrivate: false,
   });
   const [confirmDeleteList, setConfirmDeleteList] = useState(false);
   const [savingList, setSavingList] = useState(false);
@@ -238,6 +241,7 @@ export function TodoView() {
       editingListId: undefined,
       name: '',
       color: getNextTodoListColor(todoLists),
+      isPrivate: false,
     });
   }, [todoLists]);
 
@@ -248,6 +252,7 @@ export function TodoView() {
       editingListId: list.id,
       name: list.name,
       color: list.color,
+      isPrivate: Boolean(list.isPrivate),
     });
   }, []);
 
@@ -264,6 +269,7 @@ export function TodoView() {
         id: listSheet.editingListId,
         name: cleanName,
         color: listSheet.color,
+        isPrivate: listSheet.isPrivate,
       });
       if (saved) {
         setSelectedListId(saved.id);
@@ -645,6 +651,12 @@ export function TodoView() {
                   style={{ backgroundColor: meta.dotHex }}
                 />
                 <span>{list.name}</span>
+                {list.isPrivate && (
+                  <EyeOff
+                    aria-label="Private list"
+                    className="w-3.5 h-3.5 opacity-65 shrink-0"
+                  />
+                )}
                 {count > 0 && (
                   <span className="text-xs opacity-65 tabular-nums">{count}</span>
                 )}
@@ -780,6 +792,9 @@ export function TodoView() {
                   style={{ backgroundColor: sheetListMeta.dotHex }}
                 />
                 <span className="truncate">{sheetList.name}</span>
+                {sheetList.isPrivate && (
+                  <EyeOff aria-label="Private list" className="w-3 h-3 opacity-70 shrink-0" />
+                )}
               </span>
 
               <div className="flex items-center gap-1 shrink-0">
@@ -1204,6 +1219,48 @@ export function TodoView() {
                   );
                 })}
               </div>
+            </div>
+
+            {/* Private list switch (hide from Show Hub) */}
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white dark:bg-[#152036] border border-[#E6DFCC] dark:border-[#283A5C] rounded-xl">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <EyeOff
+                  aria-hidden="true"
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    listSheet.isPrivate
+                      ? 'text-brand-700 dark:text-gold-400'
+                      : 'text-stone-400 dark:text-stone-500'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">
+                    Private list
+                  </span>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+                    Flagged to hide this list and its cards on Show Hub.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={listSheet.isPrivate}
+                aria-label="Private list"
+                onClick={() =>
+                  setListSheet((prev) => ({ ...prev, isPrivate: !prev.isPrivate }))
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
+                  listSheet.isPrivate
+                    ? 'bg-brand-700 dark:bg-gold-500'
+                    : 'bg-stone-300 dark:bg-[#2B3D5E]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white dark:bg-[#0D1422] shadow-sm transition-transform ${
+                    listSheet.isPrivate ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="pt-2 border-t border-[#E6DFCC] dark:border-[#223250] flex items-center justify-between gap-2">

@@ -2,6 +2,10 @@
 
 Archived release history moved from `src/data/changelog.ts`. The latest 10 releases are maintained in `src/data/changelog.ts`.
 
+## v1.36.0 — 27 Dec 2026 (Feature update)
+
+- Added a Private list switch to To-Do lists (stored as `p: 1` in existing list metadata JSON with no schema changes) and an eye-off icon on private list pills so Show Hub can exclude private lists and their cards.
+
 ## v1.35.0 — 24 Dec 2026 (Feature update)
 
 - Added a dedicated To-Do bottom-bar tab with colour-coded multi-list Keep-style checklists and notes (offline-first, no schema changes), and moved Reminders to a Calendar button plus a More menu tile.

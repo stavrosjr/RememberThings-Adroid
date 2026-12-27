@@ -79,6 +79,7 @@ export interface TodoList {
   name: string;
   color: TodoColorId;
   order: number;
+  isPrivate?: boolean;
   isVirtualDefault?: boolean;
 }
 
@@ -98,6 +99,7 @@ export interface TodoListDraftInput {
   name: string;
   color: TodoColorId;
   order?: number;
+  isPrivate?: boolean;
 }
 
 export interface TodoCardDraftInput {

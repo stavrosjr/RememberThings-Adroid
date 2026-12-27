@@ -14,7 +14,7 @@ export interface ChangelogEntry {
  * - minor (x.Y.0): new user-facing features or tab reorganisations
  * - patch (x.y.Z): bug fixes, memory/performance tweaks, and small wording updates
  */
-export const APP_VERSION = '1.35.0';
+export const APP_VERSION = '1.36.0';
 
 export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
   major: 'Major release',
@@ -24,6 +24,15 @@ export const CHANGE_TYPE_LABELS: Record<ReleaseChangeType, string> = {
 
 // Keep the latest 10 releases here; older history is archived in root CHANGELOG.md.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '1.36.0',
+    changeType: 'minor',
+    date: '27 Dec 2026',
+    title: 'Add private flag to To-Do lists',
+    items: [
+      'Added a Private list switch to To-Do lists (stored as p: 1 in existing list metadata JSON with no schema changes) and an eye-off icon on private list pills so Show Hub can exclude private lists and their cards.',
+    ],
+  },
   {
     version: '1.35.0',
     changeType: 'minor',

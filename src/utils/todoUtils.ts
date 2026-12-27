@@ -214,6 +214,7 @@ export const DEFAULT_GENERAL_LIST: TodoList = {
   name: 'General',
   color: 'blue',
   order: 0,
+  isPrivate: false,
   isVirtualDefault: true,
 };
 
@@ -222,6 +223,7 @@ interface StoredListMeta {
   t: 'l';
   c: TodoColorId;
   o: number;
+  p?: 1 | boolean;
 }
 
 interface StoredCardMeta {
@@ -234,12 +236,17 @@ interface StoredCardMeta {
   i?: Array<[string, string, 0 | 1]>;
 }
 
-export function serializeTodoListMeta(color: TodoColorId, order: number): string {
+export function serializeTodoListMeta(
+  color: TodoColorId,
+  order: number,
+  isPrivate = false
+): string {
   const payload: StoredListMeta = {
     v: 1,
     t: 'l',
     c: isValidTodoColor(color) ? color : 'blue',
     o: Number.isFinite(order) ? Math.max(0, Math.min(9999, Math.trunc(order))) : 0,
+    ...(isPrivate ? { p: 1 } : {}),
   };
   return JSON.stringify(payload);
 }
@@ -306,10 +313,12 @@ export function parseTodoLists(reminders: ReminderNote[]): TodoList[] {
     if (!r.id.startsWith(TODO_LIST_ID_PREFIX)) continue;
     let color: TodoColorId = 'blue';
     let order = 0;
+    let isPrivate = false;
     try {
       const raw = JSON.parse(r.notes || '{}') as Partial<StoredListMeta>;
       if (isValidTodoColor(raw.c)) color = raw.c;
       if (typeof raw.o === 'number' && Number.isFinite(raw.o)) order = raw.o;
+      isPrivate = raw.p === 1 || raw.p === true;
     } catch {
       // fall back to defaults if metadata JSON was malformed
     }
@@ -319,6 +328,7 @@ export function parseTodoLists(reminders: ReminderNote[]): TodoList[] {
       name,
       color,
       order,
+      isPrivate,
     });
   }
   parsed.sort((a, b) => {

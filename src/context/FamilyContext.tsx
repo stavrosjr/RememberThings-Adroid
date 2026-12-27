@@ -5295,7 +5295,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
           : existingList && !existingList.isVirtualDefault
             ? existingList.order
             : currentLists.reduce((max, l) => Math.max(max, l.order), -1) + 1;
-      const notes = serializeTodoListMeta(input.color, order);
+      const isPrivate = Boolean(input.isPrivate);
+      const notes = serializeTodoListMeta(input.color, order, isPrivate);
       const path = `${householdRoot}/${household.id}/reminders/${listId}`;
 
       const nextDoc: ReminderNote = {
@@ -5364,7 +5365,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         errorOperationType: existingDoc ? OperationType.UPDATE : OperationType.CREATE,
       });
 
-      return { id: listId, name, color: input.color, order };
+      return { id: listId, name, color: input.color, order, isPrivate };
     },
     [user, household, householdRoot, runResilientMutation, sortRemindersList]
   );
